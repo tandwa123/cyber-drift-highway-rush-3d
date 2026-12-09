@@ -1,0 +1,721 @@
+import './style.css';
+import { ScreenOrientation } from '@capacitor/screen-orientation';
+import { StatusBar } from '@capacitor/status-bar';
+import { AudioManager } from './audio/AudioManager';
+import { SynthSfx } from './audio/SynthSfx';
+import {
+  CARS,
+  MAX_UPGRADE_LEVEL,
+  getCarDef,
+  getUpgradeCost,
+  type CarId,
+  type CarStatKey,
+} from './config/cars';
+import {
+  PHYSICS,
+  type CameraMode,
+  type QualityPreset,
+  type SteeringMode,
+} from './config/constants';
+import type { MissionDef } from './config/missions';
+import { GameEngine } from './engine/GameEngine';
+import type { GamePhase, RunSnapshot } from './game/GameState';
+import { HighwayManager } from './game/HighwayManager';
+import { MissionManager } from './game/MissionManager';
+import { PickupManager } from './game/PickupManager';
+import { PlayerCar } from './game/PlayerCar';
+import { ScoreSystem } from './game/ScoreSystem';
+import { TrafficManager } from './game/TrafficManager';
+import { InputManager } from './input/InputManager';
+import { MockAdProvider } from './services/AdService';
+import { HapticsService } from './services/HapticsService';
+import { StorageService, type SaveData } from './services/StorageService';
+import { UIManager } from './ui/UIManager';
+
+async function initCapacitorShell(): Promise<void> {
+  try {
+    await StatusBar.hide();
+  } catch {
+    // No-op in desktop/mobile web browser
+  }
+  try {
+    await ScreenOrientation.lock({ orientation: 'landscape' });
+  } catch {
+    // No-op when orientation lock is unsupported outside fullscreen/native
+  }
+}
+
+async function bootstrap(): Promise<void> {
+  const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
+  const uiRoot = document.getElementById('ui-root');
+  if (!canvas || !uiRoot) {
+    throw new Error('Missing #game-canvas or #ui-root element in index.html');
+  }
+
+  void initCapacitorShell();
+
+  const storage = new StorageService();
+  const saveData: SaveData = await storage.load();
+
+  const engine = new GameEngine(canvas);
+  engine.setQuality(saveData.quality);
+
+  const playerCar = new PlayerCar(engine.scene);
+  const highwayManager = new HighwayManager(engine.scene, engine.fog);
+  const trafficManager = new TrafficManager(engine.scene);
+  const pickupManager = new PickupManager(engine.scene);
+  const scoreSystem = new ScoreSystem(saveData.highScore, saveData.totalCoins);
+  const missionManager = new MissionManager(saveData.missions);
+
+  const sfx = new SynthSfx();
+  const audioManager = new AudioManager();
+  const haptics = new HapticsService();
+  const adService = new MockAdProvider();
+
+  sfx.setVolume(saveData.settings.sfxVolume);
+  audioManager.setMusicVolume(saveData.settings.musicVolume);
+  haptics.setEnabled(saveData.settings.haptics);
+
+  let phase: GamePhase = 'MENU';
+  let cameraMode: CameraMode = 'chase';
+  let previewCarIndex = Math.max(
+    0,
+    CARS.findIndex((c) => c.id === saveData.selectedCarId)
+  );
+  let garageYaw = -0.65;
+  let elapsedTime = 0;
+  let attractDist = 0;
+  let closeCallShake = 0;
+  let reviveUsed = false;
+  let coinsDoubled = false;
+  let muted = false;
+  let fpsFrames = 0;
+  let fpsElapsed = 0;
+  let currentFps = 60;
+  let currentZoneId = 'sunset';
+  let currentZoneName = 'SUNSET GOLDEN HIGHWAY';
+  const completedMissionsThisRun: MissionDef[] = [];
+
+  const applySelectedCarToPlayer = (carId: CarId): void => {
+    const upgrades = saveData.carUpgrades[carId];
+    const paint = saveData.carPaints[carId];
+    const glow = saveData.carUnderglows[carId];
+    playerCar.setCarConfig(carId, upgrades, paint, glow);
+  };
+
+  applySelectedCarToPlayer(saveData.selectedCarId);
+
+  const persistSave = (): void => {
+    const scoreState = scoreSystem.getState();
+    saveData.highScore = scoreState.highScore;
+    saveData.totalCoins = scoreState.totalCoins;
+    saveData.quality = engine.getQuality();
+    saveData.missions = missionManager.serialize();
+    void storage.saveAll(saveData);
+  };
+
+  const snapshot: RunSnapshot = {
+    phase: 'MENU',
+    score: 0,
+    highScore: saveData.highScore,
+    distanceMeters: 0,
+    speedKmh: 0,
+    nitro: 50,
+    isNitroActive: false,
+    isDrifting: false,
+    driftCombo: 1,
+    closeCallCombo: 0,
+    coinsRun: 0,
+    totalCoins: saveData.totalCoins,
+    nearMisses: 0,
+    zoneName: currentZoneName,
+    zoneId: currentZoneId,
+    cameraMode,
+    fps: 60,
+    isNewBest: false,
+    magnetRemaining: 0,
+    shieldActive: false,
+    reviveUsed: false,
+    coinsDoubled: false,
+    selectedCarId: saveData.selectedCarId,
+  };
+
+  const syncSnapshotFromState = (): void => {
+    const state = scoreSystem.getState();
+    snapshot.phase = phase;
+    snapshot.score = state.score;
+    snapshot.highScore = state.highScore;
+    snapshot.distanceMeters = state.distanceMeters;
+    snapshot.coinsRun = state.coinsRun;
+    snapshot.totalCoins = state.totalCoins;
+    snapshot.nearMisses = state.nearMisses;
+    snapshot.driftCombo = state.driftCombo;
+    snapshot.closeCallCombo = state.closeCallCombo;
+    snapshot.isNewBest = state.isNewBest;
+    snapshot.cameraMode = cameraMode;
+    snapshot.fps = currentFps;
+    snapshot.zoneId = currentZoneId;
+    snapshot.zoneName = currentZoneName;
+    snapshot.magnetRemaining = playerCar.magnetTimer;
+    snapshot.shieldActive = playerCar.hasShield;
+    snapshot.reviveUsed = reviveUsed;
+    snapshot.coinsDoubled = coinsDoubled;
+    snapshot.selectedCarId = saveData.selectedCarId;
+  };
+
+  const inputManager = new InputManager(uiRoot);
+  inputManager.setSteeringMode(saveData.settings.steeringMode);
+
+  const refreshMenuMeta = (): void => {
+    const state = scoreSystem.getState();
+    const carDef = getCarDef(saveData.selectedCarId);
+    uiManager.setMenuMeta(
+      state.highScore,
+      state.totalCoins,
+      carDef.name,
+      missionManager.getActiveMissions()
+    );
+  };
+
+  const refreshGarageView = (): void => {
+    const previewCar = CARS[previewCarIndex] ?? CARS[0]!;
+    const scoreState = scoreSystem.getState();
+    uiManager.updateGarage({
+      previewCarId: previewCar.id,
+      equippedCarId: saveData.selectedCarId,
+      unlockedCars: saveData.unlockedCars,
+      totalCoins: scoreState.totalCoins,
+      upgrades: saveData.carUpgrades[previewCar.id],
+      paintHex: saveData.carPaints[previewCar.id],
+      underglowHex: saveData.carUnderglows[previewCar.id],
+    });
+  };
+
+  const setPhase = (nextPhase: GamePhase): void => {
+    phase = nextPhase;
+    snapshot.phase = nextPhase;
+    inputManager.setGameplayActive(nextPhase === 'PLAYING');
+    if (nextPhase !== 'PLAYING') {
+      inputManager.reset();
+      sfx.updateEngine(0, false, false);
+    }
+
+    if (nextPhase === 'MENU') {
+      void adService.showBanner();
+    } else {
+      void adService.hideBanner();
+    }
+
+    syncSnapshotFromState();
+    uiManager.setPhase(
+      nextPhase,
+      snapshot,
+      missionManager.getActiveMissions(),
+      completedMissionsThisRun
+    );
+  };
+
+  const unlockAudio = (): void => {
+    sfx.unlock();
+    audioManager.startMusic();
+  };
+
+  const startNewRun = (): void => {
+    unlockAudio();
+    sfx.playClick();
+    applySelectedCarToPlayer(saveData.selectedCarId);
+    playerCar.reset();
+    highwayManager.reset();
+    trafficManager.reset();
+    pickupManager.reset();
+    scoreSystem.resetRun();
+    completedMissionsThisRun.length = 0;
+    reviveUsed = false;
+    coinsDoubled = false;
+    closeCallShake = 0;
+    currentZoneId = 'sunset';
+    currentZoneName = 'SUNSET GOLDEN HIGHWAY';
+    engine.cameraRig.setMode(cameraMode);
+    engine.cameraRig.reset();
+    snapshot.speedKmh = 0;
+    snapshot.nitro = playerCar.nitro;
+    snapshot.isNitroActive = false;
+    snapshot.isDrifting = false;
+    setPhase('PLAYING');
+    uiManager.updateHud(snapshot);
+  };
+
+  const openGarage = (): void => {
+    unlockAudio();
+    sfx.playClick();
+    previewCarIndex = Math.max(
+      0,
+      CARS.findIndex((c) => c.id === saveData.selectedCarId)
+    );
+    garageYaw = -0.65;
+    playerCar.reset();
+    const previewCar = CARS[previewCarIndex] ?? CARS[0]!;
+    applySelectedCarToPlayer(previewCar.id);
+    refreshGarageView();
+    setPhase('GARAGE');
+  };
+
+  const pauseRun = (): void => {
+    if (phase !== 'PLAYING') return;
+    sfx.playClick();
+    setPhase('PAUSED');
+  };
+
+  const resumeRun = (): void => {
+    if (phase !== 'PAUSED') return;
+    unlockAudio();
+    sfx.playClick();
+    setPhase('PLAYING');
+  };
+
+  const togglePause = (): void => {
+    if (phase === 'PLAYING') {
+      pauseRun();
+    } else if (phase === 'PAUSED') {
+      resumeRun();
+    }
+  };
+
+  const toggleCameraMode = (): void => {
+    if (phase !== 'PLAYING') return;
+    unlockAudio();
+    sfx.playClick();
+    cameraMode = cameraMode === 'chase' ? 'hood' : 'chase';
+    engine.cameraRig.setMode(cameraMode);
+    snapshot.cameraMode = cameraMode;
+    uiManager.updateHud(snapshot);
+  };
+
+  const returnToMainMenu = (): void => {
+    sfx.playClick();
+    applySelectedCarToPlayer(saveData.selectedCarId);
+    playerCar.reset();
+    highwayManager.reset();
+    trafficManager.reset();
+    pickupManager.reset();
+    closeCallShake = 0;
+    engine.cameraRig.setMode('chase');
+    engine.cameraRig.reset();
+    refreshMenuMeta();
+    setPhase('MENU');
+  };
+
+  const handleRevive = async (): Promise<void> => {
+    if (phase !== 'CRASHED' || reviveUsed) return;
+    sfx.playClick();
+    const rewarded = await adService.showRewardedRevive();
+    if (!rewarded) return;
+
+    reviveUsed = true;
+    trafficManager.clearNearPlayer(-65, 22);
+    playerCar.grantReviveShield(2.8);
+    playerCar.speed = Math.max(playerCar.speed, PHYSICS.baseSpeed);
+    closeCallShake = 0;
+    haptics.medium();
+    sfx.playPowerup();
+    setPhase('PLAYING');
+  };
+
+  const handleDoubleCoins = async (): Promise<void> => {
+    if (phase !== 'CRASHED' || coinsDoubled) return;
+    sfx.playClick();
+    const rewarded = await adService.showRewardedDoubleCoins();
+    if (!rewarded) return;
+
+    coinsDoubled = true;
+    const currentRunCoins = scoreSystem.getState().coinsRun;
+    if (currentRunCoins > 0) {
+      scoreSystem.addBonusCoins(currentRunCoins);
+      persistSave();
+    }
+    sfx.playCoin();
+    haptics.medium();
+    refreshMenuMeta();
+    syncSnapshotFromState();
+    uiManager.setPhase(
+      'CRASHED',
+      snapshot,
+      missionManager.getActiveMissions(),
+      completedMissionsThisRun
+    );
+  };
+
+  const handleQualityChange = (preset: QualityPreset): void => {
+    unlockAudio();
+    sfx.playClick();
+    engine.setQuality(preset);
+    persistSave();
+  };
+
+  const handleMusicVolumeChange = (volume: number): void => {
+    unlockAudio();
+    saveData.settings.musicVolume = volume;
+    audioManager.setMusicVolume(volume);
+    persistSave();
+  };
+
+  const handleSfxVolumeChange = (volume: number): void => {
+    unlockAudio();
+    saveData.settings.sfxVolume = volume;
+    sfx.setVolume(volume);
+    persistSave();
+  };
+
+  const handleSteeringModeChange = (mode: SteeringMode): void => {
+    unlockAudio();
+    sfx.playClick();
+    if (mode === 'gyro') {
+      void inputManager.requestGyroPermission();
+    }
+    saveData.settings.steeringMode = mode;
+    inputManager.setSteeringMode(mode);
+    persistSave();
+  };
+
+  const handleHapticsChange = (enabled: boolean): void => {
+    sfx.playClick();
+    saveData.settings.haptics = enabled;
+    haptics.setEnabled(enabled);
+    if (enabled) haptics.light();
+    persistSave();
+  };
+
+  const handleToggleMute = (): boolean => {
+    unlockAudio();
+    muted = !muted;
+    sfx.setMuted(muted);
+    audioManager.setMuted(muted);
+    if (!muted) {
+      sfx.playClick();
+    }
+    return muted;
+  };
+
+  const cycleGarageCar = (dir: -1 | 1): void => {
+    sfx.playClick();
+    previewCarIndex = (previewCarIndex + dir + CARS.length) % CARS.length;
+    const car = CARS[previewCarIndex]!;
+    applySelectedCarToPlayer(car.id);
+    refreshGarageView();
+  };
+
+  const handleGarageSelectOrUnlock = (): void => {
+    const car = CARS[previewCarIndex]!;
+    const unlocked = saveData.unlockedCars.includes(car.id);
+    if (unlocked) {
+      sfx.playClick();
+      saveData.selectedCarId = car.id;
+      applySelectedCarToPlayer(car.id);
+      persistSave();
+      refreshMenuMeta();
+      refreshGarageView();
+      return;
+    }
+
+    const total = scoreSystem.getState().totalCoins;
+    if (total < car.price) return;
+
+    scoreSystem.setTotalCoins(total - car.price);
+    saveData.unlockedCars.push(car.id);
+    saveData.selectedCarId = car.id;
+    applySelectedCarToPlayer(car.id);
+    sfx.playPowerup();
+    haptics.medium();
+    persistSave();
+    refreshMenuMeta();
+    refreshGarageView();
+  };
+
+  const handleGarageUpgradeStat = (stat: CarStatKey): void => {
+    const car = CARS[previewCarIndex]!;
+    if (!saveData.unlockedCars.includes(car.id)) return;
+    const upgrades = saveData.carUpgrades[car.id];
+    const currentLevel = upgrades[stat];
+    if (currentLevel >= MAX_UPGRADE_LEVEL) return;
+
+    const cost = getUpgradeCost(currentLevel);
+    const total = scoreSystem.getState().totalCoins;
+    if (total < cost) return;
+
+    upgrades[stat] = currentLevel + 1;
+    scoreSystem.setTotalCoins(total - cost);
+    applySelectedCarToPlayer(car.id);
+    sfx.playPowerup();
+    haptics.light();
+    persistSave();
+    refreshMenuMeta();
+    refreshGarageView();
+  };
+
+  const handleGaragePaintChange = (hex: number): void => {
+    const car = CARS[previewCarIndex]!;
+    if (!saveData.unlockedCars.includes(car.id)) return;
+    saveData.carPaints[car.id] = hex;
+    applySelectedCarToPlayer(car.id);
+    sfx.playClick();
+    persistSave();
+    refreshGarageView();
+  };
+
+  const handleGarageUnderglowChange = (hex: number): void => {
+    const car = CARS[previewCarIndex]!;
+    if (!saveData.unlockedCars.includes(car.id)) return;
+    saveData.carUnderglows[car.id] = hex;
+    applySelectedCarToPlayer(car.id);
+    sfx.playClick();
+    persistSave();
+    refreshGarageView();
+  };
+
+  const handleGarageRotateDrag = (deltaX: number): void => {
+    garageYaw += deltaX * 0.012;
+  };
+
+  const uiManager = new UIManager(uiRoot, {
+    onStart: startNewRun,
+    onOpenGarage: openGarage,
+    onPause: pauseRun,
+    onResume: resumeRun,
+    onRestart: startNewRun,
+    onMainMenu: returnToMainMenu,
+    onRevive: () => {
+      void handleRevive();
+    },
+    onDoubleCoins: () => {
+      void handleDoubleCoins();
+    },
+    onQualityChange: handleQualityChange,
+    onMusicVolumeChange: handleMusicVolumeChange,
+    onSfxVolumeChange: handleSfxVolumeChange,
+    onSteeringModeChange: handleSteeringModeChange,
+    onHapticsChange: handleHapticsChange,
+    onToggleMute: handleToggleMute,
+    onToggleCamera: toggleCameraMode,
+    onGaragePrevCar: () => cycleGarageCar(-1),
+    onGarageNextCar: () => cycleGarageCar(1),
+    onGarageSelectOrUnlock: handleGarageSelectOrUnlock,
+    onGarageUpgradeStat: handleGarageUpgradeStat,
+    onGaragePaintChange: handleGaragePaintChange,
+    onGarageUnderglowChange: handleGarageUnderglowChange,
+    onGarageRotateDrag: handleGarageRotateDrag,
+  });
+
+  uiManager.setSettingsOpener(() => {
+    unlockAudio();
+    sfx.playClick();
+    uiManager.showSettings(saveData.settings, engine.getQuality());
+  });
+
+  inputManager.setPauseCallback(togglePause);
+  inputManager.setCameraCallback(toggleCameraMode);
+  uiManager.setMutedState(muted);
+  refreshMenuMeta();
+  setPhase('MENU');
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && phase === 'PLAYING') {
+      setPhase('PAUSED');
+    }
+  });
+
+  let lastTime = performance.now();
+
+  const frame = (now: number): void => {
+    const dt = Math.min((now - lastTime) / 1000, 0.05);
+    lastTime = now;
+
+    // Rolling FPS calculation
+    fpsFrames += 1;
+    fpsElapsed += dt;
+    if (fpsElapsed >= 0.5) {
+      currentFps = Math.round(fpsFrames / fpsElapsed);
+      fpsFrames = 0;
+      fpsElapsed = 0;
+    }
+
+    if (phase === 'MENU') {
+      attractDist += 28 * dt;
+      const zone = highwayManager.update(dt, 28, attractDist);
+      currentZoneId = zone.zoneId;
+      currentZoneName = zone.zoneName;
+      engine.cameraRig.update(dt, 0, 0.35, 0, false, 0);
+    } else if (phase === 'GARAGE') {
+      attractDist += 8 * dt;
+      highwayManager.update(dt, 8, attractDist);
+      garageYaw += dt * 0.45;
+      playerCar.rig.group.rotation.y = garageYaw;
+      if (Math.abs(engine.camera.fov - 46) > 0.1) {
+        engine.camera.fov = 46;
+        engine.camera.updateProjectionMatrix();
+      }
+      engine.camera.position.set(2.3, 1.9, 5.9);
+      engine.camera.lookAt(1.25, 0.6, 0);
+    } else if (phase === 'PLAYING') {
+      elapsedTime += dt;
+      const input = inputManager.getState();
+      const carStep = playerCar.update(dt, input, elapsedTime);
+      const { halfW, halfL } = playerCar.getHalfExtents();
+      const currentDist = scoreSystem.getState().distanceMeters;
+
+      const trafficResult = trafficManager.update(
+        dt,
+        playerCar.speed,
+        playerCar.x,
+        halfW,
+        halfL,
+        currentDist,
+        playerCar.y > 1.05 || playerCar.invulnTimer > 0
+      );
+
+      let crashedOut = false;
+      if (trafficResult.crashed) {
+        if (playerCar.consumeShield()) {
+          trafficManager.clearNearPlayer(-28, 12);
+          closeCallShake = 0.6;
+          sfx.playShieldBreak();
+          haptics.medium();
+        } else {
+          crashedOut = true;
+          playerCar.crashShake = 1.0;
+          closeCallShake = 0;
+          sfx.playCrash();
+          haptics.heavy();
+          persistSave();
+          refreshMenuMeta();
+          setPhase('CRASHED');
+        }
+      }
+
+      if (!crashedOut) {
+        const pickupResult = pickupManager.update(
+          dt,
+          playerCar.speed,
+          playerCar.x,
+          halfW,
+          halfL,
+          trafficManager.getSafeLaneIndex(),
+          playerCar.magnetTimer > 0
+        );
+
+        if (pickupResult.coinsCollected > 0) {
+          sfx.playCoin();
+          haptics.light();
+        }
+        if (pickupResult.nitroCollected > 0) {
+          playerCar.nitro = Math.min(100, playerCar.nitro + pickupResult.nitroCollected * 25);
+          sfx.playNitroBurst();
+          haptics.light();
+        }
+        if (pickupResult.magnetCollected > 0) {
+          playerCar.magnetTimer = Math.max(playerCar.magnetTimer, 10);
+          sfx.playPowerup();
+          haptics.medium();
+        }
+        if (pickupResult.shieldCollected > 0) {
+          playerCar.hasShield = true;
+          sfx.playPowerup();
+          haptics.medium();
+        }
+        if (pickupResult.rampHit && playerCar.triggerJump()) {
+          scoreSystem.addAirTimeBonus(150);
+          sfx.playJump();
+          haptics.medium();
+          uiManager.showAirTimeToast(150);
+        }
+        if (trafficResult.hornTriggered) {
+          sfx.playHorn();
+        }
+        if (trafficResult.nearMissCount > 0) {
+          playerCar.nitro = Math.min(100, playerCar.nitro + trafficResult.nearMissCount * 10);
+          closeCallShake = Math.min(0.45, 0.22 + trafficResult.closeCallCombo * 0.05);
+          sfx.playWhoosh(trafficResult.closeCallCombo);
+          haptics.light();
+          uiManager.showCloseCallToast(trafficResult.closeCallCombo, trafficResult.nearMissCount);
+        }
+        if (carStep.nitroJustStarted) {
+          sfx.playNitroBurst();
+          haptics.medium();
+        }
+
+        if (closeCallShake > 0) {
+          closeCallShake = Math.max(0, closeCallShake - dt * 1.9);
+        }
+
+        scoreSystem.update(
+          carStep.distanceDelta,
+          carStep.isDrifting,
+          carStep.isNitroActive,
+          trafficResult.nearMissCount,
+          pickupResult.coinsCollected,
+          dt,
+          trafficResult.closeCallCombo
+        );
+
+        const missionUpdate = missionManager.recordProgress({
+          distance: carStep.distanceDelta,
+          coins: pickupResult.coinsCollected,
+          closeCalls: trafficResult.nearMissCount,
+          driftMeters: carStep.isDrifting ? carStep.distanceDelta : 0,
+          nitroUses: carStep.nitroJustStarted ? 1 : 0,
+        });
+
+        if (missionUpdate.completed.length > 0) {
+          const totalAfterReward = scoreSystem.getState().totalCoins + missionUpdate.rewardTotal;
+          scoreSystem.setTotalCoins(totalAfterReward);
+          for (const doneMission of missionUpdate.completed) {
+            completedMissionsThisRun.push(doneMission);
+          }
+          uiManager.showMissionToast(
+            missionUpdate.completed[0]!.title,
+            missionUpdate.rewardTotal
+          );
+          sfx.playPowerup();
+          haptics.medium();
+          persistSave();
+        }
+
+        const updatedState = scoreSystem.getState();
+        const zone = highwayManager.update(dt, playerCar.speed, updatedState.distanceMeters);
+        currentZoneId = zone.zoneId;
+        currentZoneName = zone.zoneName;
+
+        const combinedShake =
+          playerCar.crashShake > closeCallShake ? playerCar.crashShake : closeCallShake;
+        engine.cameraRig.update(
+          dt,
+          playerCar.x,
+          carStep.speedRatio,
+          carStep.driftAngle,
+          carStep.isNitroActive,
+          combinedShake,
+          playerCar.y
+        );
+        sfx.updateEngine(carStep.speedRatio, carStep.isDrifting, carStep.isNitroActive);
+
+        snapshot.speedKmh = carStep.speedKmh;
+        snapshot.nitro = playerCar.nitro;
+        snapshot.isNitroActive = carStep.isNitroActive;
+        snapshot.isDrifting = carStep.isDrifting;
+        syncSnapshotFromState();
+        uiManager.updateHud(snapshot);
+      }
+    } else if (phase === 'CRASHED') {
+      if (playerCar.crashShake > 0) {
+        playerCar.crashShake = Math.max(0, playerCar.crashShake - dt * 2.2);
+      }
+      engine.cameraRig.update(dt, playerCar.x, 0, playerCar.driftAngle, false, playerCar.crashShake);
+    }
+
+    engine.render();
+    requestAnimationFrame(frame);
+  };
+
+  requestAnimationFrame(frame);
+}
+
+void bootstrap();

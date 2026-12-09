@@ -1,0 +1,516 @@
+import * as THREE from 'three';
+import {
+  getCarDef,
+  getEffectiveCarStats,
+  type CarId,
+  type CarUpgrades,
+} from '../config/cars';
+import { DESPAWN_Z, PHYSICS, PLAYER_Z, POOL_SIZES } from '../config/constants';
+import { ObjectPool } from '../engine/ObjectPool';
+import {
+  applyPlayerCarAppearance,
+  createPlayerCarRig,
+  createSkidMarkMesh,
+  createTireSmokeMesh,
+  type PlayerCarRig,
+} from '../engine/ProceduralMeshes';
+import type { InputState } from './GameState';
+
+const ROAD_BOUNDS_X = 6.6;
+const WHEEL_RADIUS = 0.35;
+const REAR_WHEEL_X = 0.95;
+const REAR_WHEEL_Z = 1.3;
+const SPEED_TO_KMH = 3.1;
+
+const SKID_MAX_AGE = 0.95;
+const SKID_SPAWN_DIST = 1.05;
+const SMOKE_MAX_AGE = 0.55;
+
+interface SkidMarkSlot {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  x: number;
+  z: number;
+  age: number;
+}
+
+interface TireSmokeSlot {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  age: number;
+}
+
+export interface PlayerCarStep {
+  distanceDelta: number;
+  speedKmh: number;
+  speedRatio: number;
+  isDrifting: boolean;
+  isNitroActive: boolean;
+  driftAngle: number;
+  nitroJustStarted: boolean;
+}
+
+export class PlayerCar {
+  rig: PlayerCarRig;
+
+  x = 0;
+  y = 0;
+  verticalVel = 0;
+  isAirborne = false;
+  speed: number = PHYSICS.baseSpeed;
+  nitro = 50;
+  isNitroActive = false;
+  isDrifting = false;
+  driftAngle = 0;
+  crashShake = 0;
+
+  magnetTimer = 0;
+  hasShield = false;
+  invulnTimer = 0;
+  nitroUsesCount = 0;
+
+  private readonly _scene: THREE.Scene;
+  private readonly _rigCache = new Map<CarId, PlayerCarRig>();
+  private _carId: CarId = 'viper';
+  private _maxSpeedMult = 1;
+  private _steerMult = 1;
+  private _nitroMult = 1;
+
+  private _lateralVel = 0;
+  private _bodyRoll = 0;
+  private _bodyYaw = 0;
+  private _pitchAngle = 0;
+  private _frontWheelSteer = 0;
+  private _brakeIntensity = 1.5;
+
+  private _skidDistAccum = 0;
+  private _smokeTimer = 0;
+  private readonly _skidPool: ObjectPool<SkidMarkSlot>;
+  private readonly _smokePool: ObjectPool<TireSmokeSlot>;
+
+  private readonly _halfExtents = { halfW: 0.95, halfL: 2.12 };
+  private readonly _stepResult: PlayerCarStep = {
+    distanceDelta: 0,
+    speedKmh: 0,
+    speedRatio: 0,
+    isDrifting: false,
+    isNitroActive: false,
+    driftAngle: 0,
+    nitroJustStarted: false,
+  };
+
+  constructor(scene: THREE.Scene) {
+    this._scene = scene;
+    const starter = getCarDef('viper');
+    this.rig = createPlayerCarRig('viper', starter.defaultPaint, starter.defaultUnderglow);
+    this._rigCache.set('viper', this.rig);
+    this.rig.group.position.set(0, 0, PLAYER_Z);
+    scene.add(this.rig.group);
+
+    this._skidPool = new ObjectPool<SkidMarkSlot>(
+      () => {
+        const mesh = createSkidMarkMesh();
+        const mat = mesh.material as THREE.MeshBasicMaterial;
+        scene.add(mesh);
+        return { mesh, mat, x: 0, z: 0, age: 0 };
+      },
+      (item) => {
+        item.mesh.visible = false;
+        item.age = 0;
+      },
+      POOL_SIZES.skidMarks
+    );
+
+    this._smokePool = new ObjectPool<TireSmokeSlot>(
+      () => {
+        const mesh = createTireSmokeMesh();
+        const mat = mesh.material as THREE.MeshBasicMaterial;
+        scene.add(mesh);
+        return { mesh, mat, x: 0, y: 0.24, z: 0, vx: 0, vy: 0, age: 0 };
+      },
+      (item) => {
+        item.mesh.visible = false;
+        item.age = 0;
+      },
+      POOL_SIZES.tireSmoke
+    );
+
+    this.setCarConfig('viper', { speed: 1, handling: 1, nitro: 1 }, starter.defaultPaint, starter.defaultUnderglow);
+    this.reset();
+  }
+
+  setCarConfig(
+    carId: CarId,
+    upgrades: CarUpgrades,
+    paintColor: number,
+    underglowColor: number
+  ): void {
+    if (carId !== this._carId) {
+      this._scene.remove(this.rig.group);
+      let nextRig = this._rigCache.get(carId);
+      if (!nextRig) {
+        nextRig = createPlayerCarRig(carId, paintColor, underglowColor);
+        this._rigCache.set(carId, nextRig);
+      }
+      nextRig.group.position.copy(this.rig.group.position);
+      nextRig.group.rotation.copy(this.rig.group.rotation);
+      nextRig.bodyGroup.rotation.copy(this.rig.bodyGroup.rotation);
+      this.rig = nextRig;
+      this._carId = carId;
+      this._scene.add(this.rig.group);
+    }
+
+    applyPlayerCarAppearance(this.rig, paintColor, underglowColor);
+
+    const stats = getEffectiveCarStats(carId, upgrades);
+    this._maxSpeedMult = stats.maxSpeedMult;
+    this._steerMult = stats.steerMult;
+    this._nitroMult = stats.nitroMult;
+  }
+
+  grantReviveShield(seconds = 2.6): void {
+    this.invulnTimer = Math.max(this.invulnTimer, seconds);
+    this.crashShake = 0;
+    this.rig.shieldMesh.visible = true;
+  }
+
+  consumeShield(): boolean {
+    if (!this.hasShield) {
+      return false;
+    }
+    this.hasShield = false;
+    this.invulnTimer = Math.max(this.invulnTimer, 1.4);
+    return true;
+  }
+
+  triggerJump(): boolean {
+    if (this.y > 0.15) {
+      return false;
+    }
+    this.verticalVel = 14.5;
+    this.isAirborne = true;
+    return true;
+  }
+
+  reset(): void {
+    this.x = 0;
+    this.y = 0;
+    this.verticalVel = 0;
+    this.isAirborne = false;
+    this.speed = PHYSICS.baseSpeed * this._maxSpeedMult;
+    this.nitro = 50;
+    this.isNitroActive = false;
+    this.isDrifting = false;
+    this.driftAngle = 0;
+    this.crashShake = 0;
+
+    this.magnetTimer = 0;
+    this.hasShield = false;
+    this.invulnTimer = 0;
+    this.nitroUsesCount = 0;
+
+    this._lateralVel = 0;
+    this._bodyRoll = 0;
+    this._bodyYaw = 0;
+    this._pitchAngle = 0;
+    this._frontWheelSteer = 0;
+    this._brakeIntensity = 1.5;
+    this._skidDistAccum = 0;
+    this._smokeTimer = 0;
+
+    this._skidPool.releaseAll();
+    this._smokePool.releaseAll();
+
+    this.rig.group.position.set(0, 0, PLAYER_Z);
+    this.rig.group.rotation.set(0, 0, 0);
+    this.rig.bodyGroup.rotation.set(0, 0, 0);
+    this.rig.brakeLightMat.emissiveIntensity = 1.5;
+    this.rig.shieldMesh.visible = false;
+    this.rig.leftFlame.visible = false;
+    this.rig.rightFlame.visible = false;
+    this.rig.leftFlame.scale.set(1, 1, 1);
+    this.rig.rightFlame.scale.set(1, 1, 1);
+
+    for (let i = 0; i < this.rig.frontWheels.length; i++) {
+      this.rig.frontWheels[i]!.rotation.y = 0;
+    }
+  }
+
+  update(dt: number, input: InputState, elapsedTime: number): PlayerCarStep {
+    const clampedDt = dt > 0 ? dt : 0;
+    const steerInput = Math.max(-1, Math.min(1, input.steer));
+    const isSteering = Math.abs(steerInput) > 0.1;
+
+    if (this.magnetTimer > 0) {
+      this.magnetTimer = Math.max(0, this.magnetTimer - clampedDt);
+    }
+    if (this.invulnTimer > 0) {
+      this.invulnTimer = Math.max(0, this.invulnTimer - clampedDt);
+    }
+
+    // Nitro activation & drain (scaled by car nitro stat)
+    const wasNitroActive = this.isNitroActive;
+    if (input.nitro) {
+      if (wasNitroActive && this.nitro > 0) {
+        this.isNitroActive = true;
+      } else if (!wasNitroActive && this.nitro >= PHYSICS.nitroMinThreshold) {
+        this.isNitroActive = true;
+      } else {
+        this.isNitroActive = false;
+      }
+    } else {
+      this.isNitroActive = false;
+    }
+
+    if (this.isNitroActive) {
+      const drainRate = PHYSICS.nitroDrainRate / this._nitroMult;
+      this.nitro = Math.max(0, this.nitro - drainRate * clampedDt);
+      if (this.nitro <= 0) {
+        this.isNitroActive = false;
+      }
+    }
+
+    const nitroJustStarted = !wasNitroActive && this.isNitroActive;
+    if (nitroJustStarted) {
+      this.nitroUsesCount += 1;
+    }
+
+    // Drift state & Nitro charging
+    this.isDrifting = input.drift && isSteering;
+    if (this.isDrifting) {
+      const chargeRate = PHYSICS.driftChargeRate * this._nitroMult;
+      this.nitro = Math.min(100, this.nitro + chargeRate * clampedDt);
+    }
+
+    // Forward speed progression (scaled by car top speed stat)
+    const maxNormal = PHYSICS.maxNormalSpeed * this._maxSpeedMult;
+    const targetSpeed = this.isNitroActive ? maxNormal * PHYSICS.nitroMultiplier : maxNormal;
+
+    const isSlowing = this.speed > targetSpeed + 0.6;
+    if (this.speed < targetSpeed) {
+      const accelRate = this.isNitroActive ? PHYSICS.acceleration * 2.4 : PHYSICS.acceleration;
+      this.speed = Math.min(targetSpeed, this.speed + accelRate * clampedDt);
+    } else if (this.speed > targetSpeed) {
+      this.speed = Math.max(targetSpeed, this.speed - PHYSICS.acceleration * 1.4 * clampedDt);
+    }
+
+    // Smooth lateral steering with handling stat & drift responsiveness boost
+    const steerBoost = this.isDrifting ? PHYSICS.driftSteerBoost : 1.0;
+    const targetLatVel = steerInput * PHYSICS.steerSpeed * this._steerMult * steerBoost;
+    const latAlpha = 1 - Math.exp(-PHYSICS.lateralDamping * clampedDt);
+    this._lateralVel += (targetLatVel - this._lateralVel) * latAlpha;
+    this.x += this._lateralVel * clampedDt;
+
+    if (this.x < -ROAD_BOUNDS_X) {
+      this.x = -ROAD_BOUNDS_X;
+      if (this._lateralVel < 0) this._lateralVel = 0;
+    } else if (this.x > ROAD_BOUNDS_X) {
+      this.x = ROAD_BOUNDS_X;
+      if (this._lateralVel > 0) this._lateralVel = 0;
+    }
+
+    this.rig.group.position.x = this.x;
+
+    // Vertical parabolic jump physics
+    if (this.isAirborne || this.y > 0 || this.verticalVel > 0) {
+      this.y += this.verticalVel * clampedDt;
+      this.verticalVel -= 30 * clampedDt;
+      if (this.y <= 0) {
+        this.y = 0;
+        this.verticalVel = 0;
+        this.isAirborne = false;
+      }
+    }
+    this.rig.group.position.y = this.y;
+
+    // Drift angle, body roll, body yaw, and jump pitch
+    const targetDriftAngle = this.isDrifting ? -steerInput * 0.34 : 0;
+    const driftAlpha = 1 - Math.exp(-12 * clampedDt);
+    this.driftAngle += (targetDriftAngle - this.driftAngle) * driftAlpha;
+
+    const targetYaw = this.isDrifting ? -steerInput * 0.24 : -steerInput * 0.07;
+    const targetRoll = this.isDrifting ? steerInput * 0.11 : steerInput * 0.045;
+    const bodyAlpha = 1 - Math.exp(-14 * clampedDt);
+    this._bodyYaw += (targetYaw - this._bodyYaw) * bodyAlpha;
+    this._bodyRoll += (targetRoll - this._bodyRoll) * bodyAlpha;
+
+    const targetPitch = this.isAirborne
+      ? Math.max(-0.18, Math.min(0.28, this.verticalVel * 0.022))
+      : 0;
+    this._pitchAngle += (targetPitch - this._pitchAngle) * bodyAlpha;
+
+    this.rig.bodyGroup.rotation.x = this._pitchAngle;
+    this.rig.bodyGroup.rotation.y = this._bodyYaw;
+    this.rig.bodyGroup.rotation.z = this._bodyRoll;
+
+    // Spin all 4 wheels around X, steer front wheels around Y
+    const wheelSpin = (this.speed * clampedDt) / WHEEL_RADIUS;
+    for (let i = 0; i < this.rig.wheels.length; i++) {
+      this.rig.wheels[i]!.rotation.x -= wheelSpin;
+    }
+
+    const targetWheelSteer = -steerInput * 0.36;
+    this._frontWheelSteer += (targetWheelSteer - this._frontWheelSteer) * bodyAlpha;
+    for (let i = 0; i < this.rig.frontWheels.length; i++) {
+      this.rig.frontWheels[i]!.rotation.y = this._frontWheelSteer;
+    }
+
+    // Pulse LED brake lights brighter on drift or deceleration
+    const targetBrakeIntensity =
+      this.isDrifting || isSlowing ? 4.2 + Math.sin(elapsedTime * 18) * 0.65 : 1.5;
+    this._brakeIntensity += (targetBrakeIntensity - this._brakeIntensity) * bodyAlpha;
+    this.rig.brakeLightMat.emissiveIntensity = this._brakeIntensity;
+
+    // Twin Nitro exhaust flames
+    this.rig.leftFlame.visible = this.isNitroActive;
+    this.rig.rightFlame.visible = this.isNitroActive;
+    if (this.isNitroActive) {
+      const flickerL = 0.88 + Math.sin(elapsedTime * 50) * 0.26;
+      const flickerR = 0.88 + Math.cos(elapsedTime * 54) * 0.26;
+      this.rig.leftFlame.scale.set(1, 1, flickerL);
+      this.rig.rightFlame.scale.set(1, 1, flickerR);
+    }
+
+    // Energy shield dome visibility & pulse
+    const showShield = this.hasShield || this.invulnTimer > 0;
+    this.rig.shieldMesh.visible = showShield;
+    if (showShield) {
+      const shieldMat = this.rig.shieldMesh.material as THREE.MeshBasicMaterial;
+      shieldMat.opacity =
+        this.invulnTimer > 0 && !this.hasShield
+          ? 0.14 + Math.abs(Math.sin(elapsedTime * 18)) * 0.22
+          : 0.24 + Math.sin(elapsedTime * 5) * 0.06;
+      this.rig.shieldMesh.rotation.y += clampedDt * 1.1;
+    }
+
+    // Subtle underglow pulse
+    if (this.rig.underglow.visible) {
+      this.rig.underglowMat.opacity = this.isNitroActive ? 0.92 : this.isDrifting ? 0.82 : 0.62;
+    }
+
+    // Update & emit rear tire skid marks + tire smoke puffs (grounded only)
+    const hardTurn = Math.abs(this._lateralVel) > 13.5 && this.speed > 56;
+    const tireSlipActive = !this.isAirborne && (this.isDrifting || hardTurn);
+    this.updateSkidMarks(clampedDt, tireSlipActive);
+    this.updateTireSmoke(clampedDt, tireSlipActive);
+
+    const distanceDelta = this.speed * clampedDt;
+    const speedKmh = Math.round(this.speed * SPEED_TO_KMH);
+    const speedRatio = Math.min(
+      1.2,
+      Math.max(0, this.speed / (PHYSICS.maxNormalSpeed * PHYSICS.nitroMultiplier))
+    );
+
+    this._stepResult.distanceDelta = distanceDelta;
+    this._stepResult.speedKmh = speedKmh;
+    this._stepResult.speedRatio = speedRatio;
+    this._stepResult.isDrifting = this.isDrifting;
+    this._stepResult.isNitroActive = this.isNitroActive;
+    this._stepResult.driftAngle = this.driftAngle;
+    this._stepResult.nitroJustStarted = nitroJustStarted;
+    return this._stepResult;
+  }
+
+  getHalfExtents(): { halfW: number; halfL: number } {
+    return this._halfExtents;
+  }
+
+  private updateSkidMarks(dt: number, emitting: boolean): void {
+    const dz = this.speed * dt;
+    const active = this._skidPool.getActive();
+    for (let i = active.length - 1; i >= 0; i--) {
+      const s = active[i]!;
+      s.age += dt;
+      s.z += dz;
+      if (s.age >= SKID_MAX_AGE || s.z > DESPAWN_Z) {
+        this._skidPool.release(s);
+        continue;
+      }
+      s.mesh.position.z = s.z;
+      const life = 1 - s.age / SKID_MAX_AGE;
+      s.mat.opacity = 0.65 * life;
+    }
+
+    if (!emitting) {
+      this._skidDistAccum = SKID_SPAWN_DIST;
+      return;
+    }
+
+    this._skidDistAccum += dz;
+    if (this._skidDistAccum < SKID_SPAWN_DIST) {
+      return;
+    }
+    this._skidDistAccum = 0;
+
+    const cosY = Math.cos(this._bodyYaw);
+    const sinY = Math.sin(this._bodyYaw);
+    const baseZ = PLAYER_Z + REAR_WHEEL_Z * cosY;
+    const offsetX = REAR_WHEEL_Z * sinY;
+
+    for (const side of [-1, 1] as const) {
+      if (this._skidPool.activeCount >= POOL_SIZES.skidMarks) break;
+      const s = this._skidPool.acquire();
+      s.x = this.x + side * REAR_WHEEL_X * cosY + offsetX;
+      s.z = baseZ - side * REAR_WHEEL_X * sinY;
+      s.age = 0;
+      s.mat.opacity = 0.65;
+      s.mesh.position.set(s.x, 0.024, s.z);
+      s.mesh.rotation.y = this._bodyYaw;
+      s.mesh.visible = true;
+    }
+  }
+
+  private updateTireSmoke(dt: number, emitting: boolean): void {
+    const dz = this.speed * dt * 0.72;
+    const active = this._smokePool.getActive();
+    for (let i = active.length - 1; i >= 0; i--) {
+      const p = active[i]!;
+      p.age += dt;
+      if (p.age >= SMOKE_MAX_AGE || p.z > DESPAWN_Z) {
+        this._smokePool.release(p);
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += dz;
+      const t = p.age / SMOKE_MAX_AGE;
+      const scale = 0.55 + t * 1.45;
+      p.mesh.position.set(p.x, p.y, p.z);
+      p.mesh.scale.set(scale, scale, 1);
+      p.mat.opacity = 0.42 * (1 - t);
+    }
+
+    if (!emitting) {
+      this._smokeTimer = 0;
+      return;
+    }
+
+    this._smokeTimer -= dt;
+    if (this._smokeTimer > 0) {
+      return;
+    }
+    this._smokeTimer = this.isDrifting ? 0.042 : 0.085;
+
+    const cosY = Math.cos(this._bodyYaw);
+    const sinY = Math.sin(this._bodyYaw);
+    for (const side of [-1, 1] as const) {
+      if (this._smokePool.activeCount >= POOL_SIZES.tireSmoke) break;
+      const p = this._smokePool.acquire();
+      p.x = this.x + side * REAR_WHEEL_X * cosY + REAR_WHEEL_Z * sinY;
+      p.y = 0.24;
+      p.z = PLAYER_Z + REAR_WHEEL_Z * cosY - side * REAR_WHEEL_X * sinY;
+      p.vx = side * 0.9 - this._lateralVel * 0.14;
+      p.vy = 1.15 + Math.random() * 0.55;
+      p.age = 0;
+      p.mat.opacity = 0.42;
+      p.mesh.position.set(p.x, p.y, p.z);
+      p.mesh.scale.set(0.55, 0.55, 1);
+      p.mesh.visible = true;
+    }
+  }
+}

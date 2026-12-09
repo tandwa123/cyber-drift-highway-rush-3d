@@ -1,0 +1,25 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+.vite/
+
+# Environment & Secrets
+.env
+.env.*
+*.local
+
+# Android / Capacitor Signing & Gradle Build Artifacts
+*.keystore
+*.jks
+keystore.properties
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/build/
+android/.gradle/
+android/local.properties
+android/app/src/main/assets/public/
+
+# OS & Editor Files
+.DS_Store
+Thumbs.db
+*.log

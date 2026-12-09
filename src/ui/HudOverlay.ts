@@ -1,0 +1,335 @@
+import type { CameraMode } from '../config/constants';
+import type { RunSnapshot } from '../game/GameState';
+
+/**
+ * In-race heads-up display showing live score, distance, speed, nitro gauge,
+ * active Magnet/Shield pills, drift combo, close-call popup toast, mission toast,
+ * camera toggle, zone badge, run coins, pause, and FPS.
+ */
+export class HudOverlay {
+  private readonly root: HTMLDivElement;
+  private readonly camBtn: HTMLButtonElement;
+  private readonly scoreEl: HTMLDivElement;
+  private readonly distEl: HTMLDivElement;
+  private readonly zoneEl: HTMLDivElement;
+  private readonly nitroWrapEl: HTMLDivElement;
+  private readonly nitroFillEl: HTMLDivElement;
+  private readonly nitroPctEl: HTMLSpanElement;
+  private readonly magnetPillEl: HTMLDivElement;
+  private readonly shieldPillEl: HTMLDivElement;
+  private readonly coinsEl: HTMLDivElement;
+  private readonly speedEl: HTMLDivElement;
+  private readonly fpsEl: HTMLDivElement;
+  private readonly driftBadgeEl: HTMLDivElement;
+  private readonly closeCallToastEl: HTMLDivElement;
+  private readonly airTimeToastEl: HTMLDivElement;
+  private readonly missionToastEl: HTMLDivElement;
+
+  private closeCallTimerId: number | null = null;
+  private airTimeTimerId: number | null = null;
+  private missionTimerId: number | null = null;
+  private lastScore = -1;
+  private lastDist = -1;
+  private lastSpeed = -1;
+  private lastNitro = -1;
+  private lastNitroActive = false;
+  private lastCoins = -1;
+  private lastFps = -1;
+  private lastDriftCombo = -1;
+  private lastZoneName = '';
+  private lastCameraMode: CameraMode | '' = '';
+  private lastMagnetSecs = -1;
+  private lastShieldActive = false;
+
+  constructor(container: HTMLElement, onPause: () => void, onToggleCamera: () => void) {
+    this.root = document.createElement('div');
+    this.root.className = 'hud-overlay hidden';
+
+    // Top HUD bar
+    const topBar = document.createElement('div');
+    topBar.className = 'hud-top-bar';
+
+    // Left: Pause + Camera Toggle + Score/Distance
+    const leftCluster = document.createElement('div');
+    leftCluster.className = 'hud-left-cluster';
+
+    const pauseBtn = document.createElement('button');
+    pauseBtn.type = 'button';
+    pauseBtn.className = 'hud-pause-btn';
+    pauseBtn.textContent = '||';
+    pauseBtn.setAttribute('aria-label', 'Pause Race');
+    pauseBtn.addEventListener('click', () => {
+      onPause();
+    });
+
+    this.camBtn = document.createElement('button');
+    this.camBtn.type = 'button';
+    this.camBtn.className = 'hud-cam-btn';
+    this.camBtn.textContent = 'CAM: CHASE';
+    this.camBtn.setAttribute('aria-label', 'Toggle Camera Mode');
+    this.camBtn.addEventListener('click', () => {
+      onToggleCamera();
+    });
+
+    const scorePill = document.createElement('div');
+    scorePill.className = 'hud-pill hud-score-block';
+    this.scoreEl = document.createElement('div');
+    this.scoreEl.className = 'hud-score-val';
+    this.scoreEl.textContent = '0';
+    this.distEl = document.createElement('div');
+    this.distEl.className = 'hud-dist-val';
+    this.distEl.textContent = '0 m';
+    scorePill.append(this.scoreEl, this.distEl);
+
+    leftCluster.append(pauseBtn, this.camBtn, scorePill);
+
+    // Center: Zone indicator + Nitro meter + Power-up pills
+    const centerCluster = document.createElement('div');
+    centerCluster.className = 'hud-center-cluster';
+
+    this.zoneEl = document.createElement('div');
+    this.zoneEl.className = 'hud-zone-badge';
+    this.zoneEl.textContent = 'SUNSET GOLDEN HIGHWAY';
+
+    this.nitroWrapEl = document.createElement('div');
+    this.nitroWrapEl.className = 'nitro-meter-wrap';
+    const nitroLabel = document.createElement('span');
+    nitroLabel.className = 'nitro-label';
+    nitroLabel.textContent = 'NITRO';
+    const nitroTrack = document.createElement('div');
+    nitroTrack.className = 'nitro-track';
+    this.nitroFillEl = document.createElement('div');
+    this.nitroFillEl.className = 'nitro-fill';
+    nitroTrack.appendChild(this.nitroFillEl);
+    this.nitroPctEl = document.createElement('span');
+    this.nitroPctEl.className = 'nitro-pct';
+    this.nitroPctEl.textContent = '50%';
+    this.nitroWrapEl.append(nitroLabel, nitroTrack, this.nitroPctEl);
+
+    const powerupRow = document.createElement('div');
+    powerupRow.className = 'hud-powerup-row';
+
+    this.magnetPillEl = document.createElement('div');
+    this.magnetPillEl.className = 'hud-powerup-pill magnet hidden';
+    this.magnetPillEl.textContent = 'MAGNET 0s';
+
+    this.shieldPillEl = document.createElement('div');
+    this.shieldPillEl.className = 'hud-powerup-pill shield hidden';
+    this.shieldPillEl.textContent = 'SHIELD ACTIVE';
+
+    powerupRow.append(this.magnetPillEl, this.shieldPillEl);
+    centerCluster.append(this.zoneEl, this.nitroWrapEl, powerupRow);
+
+    // Right: Coins + Speed + FPS
+    const rightCluster = document.createElement('div');
+    rightCluster.className = 'hud-right-cluster';
+
+    const coinsPill = document.createElement('div');
+    coinsPill.className = 'hud-pill hud-coins';
+    this.coinsEl = document.createElement('div');
+    this.coinsEl.textContent = '0 CR';
+    coinsPill.appendChild(this.coinsEl);
+
+    const speedPill = document.createElement('div');
+    speedPill.className = 'hud-pill hud-speed';
+    this.speedEl = document.createElement('div');
+    this.speedEl.innerHTML = '0<span>KM/H</span>';
+    speedPill.appendChild(this.speedEl);
+
+    const fpsPill = document.createElement('div');
+    fpsPill.className = 'hud-pill hud-fps';
+    this.fpsEl = document.createElement('div');
+    this.fpsEl.textContent = '60 FPS';
+    fpsPill.appendChild(this.fpsEl);
+
+    rightCluster.append(coinsPill, speedPill, fpsPill);
+
+    topBar.append(leftCluster, centerCluster, rightCluster);
+
+    // Top-center Mission Complete Toast (below center HUD cluster, unobstructed)
+    this.missionToastEl = document.createElement('div');
+    this.missionToastEl.className = 'mission-toast';
+    this.missionToastEl.textContent = 'MISSION COMPLETE! +250 CR';
+
+    // Callouts (Drift combo + Air Time + Close call popup)
+    const callouts = document.createElement('div');
+    callouts.className = 'hud-callouts';
+
+    this.driftBadgeEl = document.createElement('div');
+    this.driftBadgeEl.className = 'drift-badge hidden';
+    this.driftBadgeEl.textContent = 'x2 DRIFT!';
+
+    this.airTimeToastEl = document.createElement('div');
+    this.airTimeToastEl.className = 'airtime-toast';
+    this.airTimeToastEl.textContent = 'AIR TIME! +150';
+
+    this.closeCallToastEl = document.createElement('div');
+    this.closeCallToastEl.className = 'nearmiss-toast';
+    this.closeCallToastEl.textContent = 'CLOSE CALL! +50';
+
+    callouts.append(this.driftBadgeEl, this.airTimeToastEl, this.closeCallToastEl);
+
+    this.root.append(topBar, this.missionToastEl, callouts);
+    container.appendChild(this.root);
+  }
+
+  public setVisible(visible: boolean): void {
+    this.root.classList.toggle('hidden', !visible);
+    if (!visible) {
+      this.driftBadgeEl.classList.add('hidden');
+      this.airTimeToastEl.classList.remove('show');
+      this.closeCallToastEl.classList.remove('show', 'adrenaline');
+      this.missionToastEl.classList.remove('show');
+    }
+  }
+
+  public update(snapshot: RunSnapshot): void {
+    const score = Math.floor(snapshot.score);
+    if (score !== this.lastScore) {
+      this.lastScore = score;
+      this.scoreEl.textContent = score.toLocaleString();
+    }
+
+    const dist = Math.floor(snapshot.distanceMeters);
+    if (dist !== this.lastDist) {
+      this.lastDist = dist;
+      this.distEl.textContent = `${dist.toLocaleString()} m`;
+    }
+
+    const speed = Math.round(snapshot.speedKmh);
+    if (speed !== this.lastSpeed) {
+      this.lastSpeed = speed;
+      this.speedEl.innerHTML = `${speed}<span>KM/H</span>`;
+    }
+
+    const nitro = Math.max(0, Math.min(100, Math.round(snapshot.nitro)));
+    if (nitro !== this.lastNitro) {
+      this.lastNitro = nitro;
+      this.nitroFillEl.style.width = `${nitro}%`;
+      this.nitroPctEl.textContent = `${nitro}%`;
+    }
+
+    if (snapshot.isNitroActive !== this.lastNitroActive) {
+      this.lastNitroActive = snapshot.isNitroActive;
+      this.nitroWrapEl.classList.toggle('active', snapshot.isNitroActive);
+    }
+
+    const coins = Math.floor(snapshot.coinsRun);
+    if (coins !== this.lastCoins) {
+      this.lastCoins = coins;
+      this.coinsEl.textContent = `${coins} CR`;
+    }
+
+    const fps = Math.max(0, Math.round(snapshot.fps));
+    if (fps !== this.lastFps) {
+      this.lastFps = fps;
+      this.fpsEl.textContent = `${fps} FPS`;
+    }
+
+    if (snapshot.zoneName !== this.lastZoneName) {
+      this.lastZoneName = snapshot.zoneName;
+      this.zoneEl.textContent = snapshot.zoneName;
+    }
+
+    if (snapshot.cameraMode !== this.lastCameraMode) {
+      this.lastCameraMode = snapshot.cameraMode;
+      this.camBtn.textContent = snapshot.cameraMode === 'hood' ? 'CAM: HOOD' : 'CAM: CHASE';
+      this.camBtn.classList.toggle('hood-active', snapshot.cameraMode === 'hood');
+    }
+
+    const magnetSecs = snapshot.magnetRemaining > 0 ? Math.ceil(snapshot.magnetRemaining) : 0;
+    if (magnetSecs !== this.lastMagnetSecs) {
+      this.lastMagnetSecs = magnetSecs;
+      if (magnetSecs > 0) {
+        this.magnetPillEl.textContent = `MAGNET ${magnetSecs}s`;
+        this.magnetPillEl.classList.remove('hidden');
+      } else {
+        this.magnetPillEl.classList.add('hidden');
+      }
+    }
+
+    if (snapshot.shieldActive !== this.lastShieldActive) {
+      this.lastShieldActive = snapshot.shieldActive;
+      this.shieldPillEl.classList.toggle('hidden', !snapshot.shieldActive);
+    }
+
+    const comboDisplay = snapshot.isDrifting && snapshot.driftCombo >= 1 ? snapshot.driftCombo : 0;
+    if (comboDisplay !== this.lastDriftCombo) {
+      this.lastDriftCombo = comboDisplay;
+      if (comboDisplay > 0) {
+        this.driftBadgeEl.textContent = `x${comboDisplay} DRIFT!`;
+        this.driftBadgeEl.classList.remove('hidden');
+      } else {
+        this.driftBadgeEl.classList.add('hidden');
+      }
+    }
+  }
+
+  public showCloseCallToast(combo: number, count = 1): void {
+    const safeCombo = Math.max(1, Math.floor(combo));
+    const bonus = 50 * safeCombo * Math.max(1, count);
+    this.closeCallToastEl.textContent =
+      safeCombo > 1 ? `CLOSE CALL! x${safeCombo} +${bonus}` : `CLOSE CALL! +${bonus}`;
+
+    this.closeCallToastEl.classList.remove('show', 'adrenaline');
+    void this.closeCallToastEl.offsetWidth;
+    this.closeCallToastEl.classList.add('show');
+    if (safeCombo >= 2) {
+      this.closeCallToastEl.classList.add('adrenaline');
+    }
+
+    if (this.closeCallTimerId !== null) {
+      window.clearTimeout(this.closeCallTimerId);
+    }
+    this.closeCallTimerId = window.setTimeout(() => {
+      this.closeCallToastEl.classList.remove('show', 'adrenaline');
+      this.closeCallTimerId = null;
+    }, 1150);
+  }
+
+  public showAirTimeToast(points = 150): void {
+    this.airTimeToastEl.textContent = `AIR TIME! +${Math.floor(points)}`;
+    this.airTimeToastEl.classList.remove('show');
+    void this.airTimeToastEl.offsetWidth;
+    this.airTimeToastEl.classList.add('show');
+
+    if (this.airTimeTimerId !== null) {
+      window.clearTimeout(this.airTimeTimerId);
+    }
+    this.airTimeTimerId = window.setTimeout(() => {
+      this.airTimeToastEl.classList.remove('show');
+      this.airTimeTimerId = null;
+    }, 1250);
+  }
+
+  public showMissionToast(title: string, rewardCoins: number): void {
+    this.missionToastEl.textContent = `MISSION COMPLETE: ${title.toUpperCase()} (+${rewardCoins} CR)`;
+    this.missionToastEl.classList.remove('show');
+    void this.missionToastEl.offsetWidth;
+    this.missionToastEl.classList.add('show');
+
+    if (this.missionTimerId !== null) {
+      window.clearTimeout(this.missionTimerId);
+    }
+    this.missionTimerId = window.setTimeout(() => {
+      this.missionToastEl.classList.remove('show');
+      this.missionTimerId = null;
+    }, 2600);
+  }
+
+  public dispose(): void {
+    if (this.closeCallTimerId !== null) {
+      window.clearTimeout(this.closeCallTimerId);
+      this.closeCallTimerId = null;
+    }
+    if (this.airTimeTimerId !== null) {
+      window.clearTimeout(this.airTimeTimerId);
+      this.airTimeTimerId = null;
+    }
+    if (this.missionTimerId !== null) {
+      window.clearTimeout(this.missionTimerId);
+      this.missionTimerId = null;
+    }
+    this.root.remove();
+  }
+}
