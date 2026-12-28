@@ -1,7 +1,13 @@
+import {
+  getSharedAudioContext,
+  getSharedNoiseBuffer,
+  resumeSharedAudioContext,
+} from './AudioCore';
+
 /**
  * Procedural Web Audio API synthesizer for engine RPM, drift screech, nitro burst,
  * coin pickup, near-miss chime, crash impact, and UI clicks.
- * Safe against blocked/unavailable AudioContext and auto-mutes when hidden.
+ * Shares the single AudioCore AudioContext with AudioManager for low-latency mobile audio.
  */
 export class SynthSfx {
   private ctx: AudioContext | null = null;
@@ -476,9 +482,9 @@ export class SynthSfx {
   public dispose(): void {
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     try {
-      if (this.ctx) {
-        void this.ctx.close().catch(() => {});
-      }
+      this.engineOsc?.stop();
+      this.engineSubOsc?.stop();
+      this.masterGain?.disconnect();
     } catch {
       // Ignore dispose errors
     }
@@ -489,32 +495,21 @@ export class SynthSfx {
   private ensureReadyContext(): AudioContext | null {
     const ctx = this.ensureContext();
     if (!ctx) return null;
-    if (ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {});
-    }
+    resumeSharedAudioContext();
     return ctx;
   }
 
   private ensureContext(): AudioContext | null {
-    if (this.ctx) return this.ctx;
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return null;
+    const ctx = getSharedAudioContext();
+    if (!ctx) return null;
+    if (this.ctx === ctx && this.masterGain) return ctx;
 
-    const ctx = new AudioCtx();
     const masterGain = ctx.createGain();
     masterGain.gain.value = this.userMuted || this.hiddenMuted ? 0 : this.volume;
     masterGain.connect(ctx.destination);
 
-    // Pre-generate looping white noise buffer for drift screech, nitro, and crash
-    const sampleRate = ctx.sampleRate;
-    const length = Math.floor(sampleRate * 1.2);
-    const buffer = ctx.createBuffer(1, length, sampleRate);
-    const channel = buffer.getChannelData(0);
-    for (let i = 0; i < length; i++) {
-      channel[i] = Math.random() * 2 - 1;
-    }
+    // Reuse single shared looping white noise buffer
+    const buffer = getSharedNoiseBuffer(ctx);
 
     // Continuous engine hum nodes (gain = 0 when idle)
     const engineFilter = ctx.createBiquadFilter();

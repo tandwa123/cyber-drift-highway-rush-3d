@@ -88,6 +88,8 @@ async function bootstrap(): Promise<void> {
     CARS.findIndex((c) => c.id === saveData.selectedCarId)
   );
   let garageYaw = -0.65;
+  let garageYawVel = 0;
+  let garagePopScale = 1;
   let elapsedTime = 0;
   let attractDist = 0;
   let closeCallShake = 0;
@@ -206,6 +208,7 @@ async function bootstrap(): Promise<void> {
       inputManager.reset();
       sfx.updateEngine(0, false, false);
     }
+    audioManager.setPausedDuck(nextPhase === 'PAUSED');
 
     if (nextPhase === 'MENU') {
       void adService.showBanner();
@@ -244,6 +247,8 @@ async function bootstrap(): Promise<void> {
     closeCallShake = 0;
     currentZoneId = 'night_city';
     currentZoneName = 'NEON NIGHT CITY';
+    audioManager.setZoneMood('night_city');
+    playerCar.rig.group.scale.set(1, 1, 1);
     engine.cameraRig.setMode(cameraMode);
     engine.cameraRig.reset();
     snapshot.speedKmh = 0;
@@ -274,6 +279,8 @@ async function bootstrap(): Promise<void> {
       CARS.findIndex((c) => c.id === saveData.selectedCarId)
     );
     garageYaw = -0.65;
+    garageYawVel = 0;
+    garagePopScale = 0.88;
     playerCar.reset();
     const previewCar = CARS[previewCarIndex] ?? CARS[0]!;
     applySelectedCarToPlayer(previewCar.id);
@@ -320,11 +327,13 @@ async function bootstrap(): Promise<void> {
     sfx.playClick();
     applySelectedCarToPlayer(saveData.selectedCarId);
     playerCar.reset();
+    playerCar.rig.group.scale.set(1, 1, 1);
     highwayManager.reset();
     trafficManager.reset();
     pickupManager.reset();
     vfxManager.reset();
     bossManager.reset();
+    audioManager.setZoneMood('night_city');
     closeCallShake = 0;
     engine.cameraRig.setMode('chase');
     engine.cameraRig.reset();
@@ -430,6 +439,8 @@ async function bootstrap(): Promise<void> {
     previewCarIndex = (previewCarIndex + dir + CARS.length) % CARS.length;
     const car = CARS[previewCarIndex]!;
     applySelectedCarToPlayer(car.id);
+    garagePopScale = 0.86;
+    garageYawVel += dir * 1.4;
     refreshGarageView();
   };
 
@@ -474,6 +485,7 @@ async function bootstrap(): Promise<void> {
     upgrades[stat] = currentLevel + 1;
     scoreSystem.setTotalCoins(total - cost);
     applySelectedCarToPlayer(car.id);
+    garagePopScale = 1.06;
     sfx.playPowerup();
     haptics.light();
     persistSave();
@@ -502,7 +514,9 @@ async function bootstrap(): Promise<void> {
   };
 
   const handleGarageRotateDrag = (deltaX: number): void => {
-    garageYaw += deltaX * 0.012;
+    const step = deltaX * 0.012;
+    garageYaw += step;
+    garageYawVel = step * 18;
   };
 
   const uiManager = new UIManager(uiRoot, {
@@ -546,6 +560,17 @@ async function bootstrap(): Promise<void> {
   refreshMenuMeta();
   setPhase('MENU');
 
+  // Smooth fast Splash/Loading fade-out (~0.95s total visible, then removed from hit-testing)
+  const splashEl = document.getElementById('splash-screen');
+  if (splashEl) {
+    window.setTimeout(() => {
+      splashEl.classList.add('splash-fade-out');
+      window.setTimeout(() => {
+        splashEl.remove();
+      }, 420);
+    }, 680);
+  }
+
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && phase === 'PLAYING') {
       setPhase('PAUSED');
@@ -568,22 +593,39 @@ async function bootstrap(): Promise<void> {
     }
 
     if (phase === 'MENU') {
+      elapsedTime += dt;
       attractDist += 28 * dt;
       const zone = highwayManager.update(dt, 28, attractDist);
       currentZoneId = zone.zoneId;
       currentZoneName = zone.zoneName;
-      engine.cameraRig.update(dt, 0, 0.35, 0, false, 0);
+      // Gentle showroom orbit around the live cruising 3D player car
+      const sway = Math.sin(elapsedTime * 0.48) * 1.6;
+      playerCar.rig.group.position.set(0, 0, 0);
+      playerCar.rig.group.rotation.y = Math.sin(elapsedTime * 0.35) * 0.14;
+      playerCar.rig.bodyGroup.rotation.set(0, 0, Math.sin(elapsedTime * 0.48) * 0.025);
+      for (let i = 0; i < playerCar.rig.wheels.length; i++) {
+        playerCar.rig.wheels[i]!.rotation.x -= dt * 36;
+      }
+      if (Math.abs(engine.camera.fov - 56) > 0.1) {
+        engine.camera.fov = 56;
+        engine.camera.updateProjectionMatrix();
+      }
+      engine.camera.position.set(2.85 + sway, 2.05, 5.85);
+      engine.camera.lookAt(0, 0.85, -1.6);
     } else if (phase === 'GARAGE') {
       attractDist += 8 * dt;
       highwayManager.update(dt, 8, attractDist);
-      garageYaw += dt * 0.45;
+      garageYawVel *= Math.exp(-5.5 * dt);
+      garageYaw += (0.42 + garageYawVel) * dt;
+      garagePopScale += (1 - garagePopScale) * (1 - Math.exp(-12 * dt));
       playerCar.rig.group.rotation.y = garageYaw;
+      playerCar.rig.group.scale.set(garagePopScale, garagePopScale, garagePopScale);
       if (Math.abs(engine.camera.fov - 46) > 0.1) {
         engine.camera.fov = 46;
         engine.camera.updateProjectionMatrix();
       }
-      engine.camera.position.set(2.3, 1.9, 5.9);
-      engine.camera.lookAt(1.25, 0.6, 0);
+      engine.camera.position.set(2.3, 1.85, 5.75);
+      engine.camera.lookAt(1.15, 0.62, 0);
     } else if (phase === 'PLAYING') {
       elapsedTime += dt;
       const input = inputManager.getState();
@@ -715,6 +757,7 @@ async function bootstrap(): Promise<void> {
         currentZoneId = zone.zoneId;
         currentZoneName = zone.zoneName;
         if (zone.zoneChanged) {
+          audioManager.setZoneMood(zone.zoneId);
           uiManager.showZoneBanner(zone.zoneIndex, zone.zoneName, zone.zoneSubtitle);
           sfx.playPowerup();
           haptics.light();

@@ -15,109 +15,108 @@ interface MissionRowRefs {
 }
 
 /**
- * Title screen overlay with High Score, Total Coins, selected car badge,
- * 3 Active Missions panel, and START RACE / GARAGE / SETTINGS buttons.
+ * Open, zero-blur Main Menu layout that keeps the entire center viewport clear so the
+ * live cruising 3D player car and Neon Night City highway shine right on first launch!
  */
 export class MainMenu {
   private readonly root: HTMLDivElement;
-  private readonly selectedCarEl: HTMLDivElement;
-  private readonly highScoreEl: HTMLDivElement;
-  private readonly totalCoinsEl: HTMLDivElement;
+  private readonly selectedCarEl: HTMLSpanElement;
+  private readonly highScoreEl: HTMLSpanElement;
+  private readonly totalCoinsEl: HTMLSpanElement;
   private readonly missionRows: MissionRowRefs[] = [];
 
   constructor(container: HTMLElement, callbacks: MainMenuCallbacks) {
     this.root = document.createElement('div');
-    this.root.className = 'overlay-backdrop';
+    this.root.className = 'open-menu-overlay';
 
-    const card = document.createElement('div');
-    card.className = 'cyber-card menu-card';
+    // Top showroom strip: Logo + active car on left, Stats + Garage/Settings on right
+    const topBar = document.createElement('div');
+    topBar.className = 'menu-top-bar';
 
+    const brandCol = document.createElement('div');
+    brandCol.className = 'menu-brand';
     const title = document.createElement('h1');
-    title.className = 'cyber-title';
-    title.textContent = 'CYBER DRIFT: HIGHWAY RUSH 3D';
-
-    this.selectedCarEl = document.createElement('div');
+    title.className = 'cyber-title menu-logo';
+    title.textContent = 'CYBER DRIFT';
+    const subRow = document.createElement('div');
+    subRow.className = 'menu-sub-row';
+    const subtitle = document.createElement('span');
+    subtitle.className = 'menu-logo-sub';
+    subtitle.textContent = 'HIGHWAY RUSH 3D';
+    this.selectedCarEl = document.createElement('span');
     this.selectedCarEl.className = 'menu-car-badge';
-    this.selectedCarEl.textContent = 'DRIVING: VIPER-01 PULSE';
+    this.selectedCarEl.textContent = 'VIPER-01 PULSE';
+    subRow.append(subtitle, this.selectedCarEl);
+    brandCol.append(title, subRow);
 
-    const statsGrid = document.createElement('div');
-    statsGrid.className = 'stat-grid';
+    const topRight = document.createElement('div');
+    topRight.className = 'menu-top-right';
 
-    const highScoreBox = document.createElement('div');
-    highScoreBox.className = 'stat-box';
-    const highScoreLabel = document.createElement('div');
-    highScoreLabel.className = 'stat-label';
-    highScoreLabel.textContent = 'HIGH SCORE';
-    this.highScoreEl = document.createElement('div');
-    this.highScoreEl.className = 'stat-value cyan';
+    const bestPill = document.createElement('div');
+    bestPill.className = 'hud-pill menu-stat-pill';
+    const bestLabel = document.createElement('span');
+    bestLabel.className = 'menu-stat-lbl';
+    bestLabel.textContent = 'BEST';
+    this.highScoreEl = document.createElement('span');
+    this.highScoreEl.className = 'menu-stat-val cyan';
     this.highScoreEl.textContent = '0';
-    highScoreBox.append(highScoreLabel, this.highScoreEl);
+    bestPill.append(bestLabel, this.highScoreEl);
 
-    const coinsBox = document.createElement('div');
-    coinsBox.className = 'stat-box';
-    const coinsLabel = document.createElement('div');
-    coinsLabel.className = 'stat-label';
-    coinsLabel.textContent = 'TOTAL COINS';
-    this.totalCoinsEl = document.createElement('div');
-    this.totalCoinsEl.className = 'stat-value gold';
+    const coinsPill = document.createElement('div');
+    coinsPill.className = 'hud-pill menu-stat-pill';
+    const coinsLabel = document.createElement('span');
+    coinsLabel.className = 'menu-stat-lbl';
+    coinsLabel.textContent = 'CR';
+    this.totalCoinsEl = document.createElement('span');
+    this.totalCoinsEl.className = 'menu-stat-val gold';
     this.totalCoinsEl.textContent = '0';
-    coinsBox.append(coinsLabel, this.totalCoinsEl);
-
-    statsGrid.append(highScoreBox, coinsBox);
-
-    // 3 Active Missions Panel
-    const missionsPanel = document.createElement('div');
-    missionsPanel.className = 'missions-panel';
-    const missionsHeader = document.createElement('div');
-    missionsHeader.className = 'missions-header';
-    missionsHeader.textContent = 'ACTIVE MISSIONS';
-    missionsPanel.appendChild(missionsHeader);
-
-    const missionsList = document.createElement('div');
-    missionsList.className = 'missions-list';
-    for (let i = 0; i < 3; i++) {
-      const refs = this.createMissionRow();
-      this.missionRows.push(refs);
-      missionsList.appendChild(refs.row);
-    }
-    missionsPanel.appendChild(missionsList);
-
-    const controlsSummary = document.createElement('div');
-    controlsSummary.className = 'controls-summary';
-    controlsSummary.textContent =
-      'Mobile: ◀/▶ Slide (Left) • ⚡Nitro / ↺Drift / ■Brake (Right)  |  PC: A/D • Shift • Space • S';
-
-    const actionRow = document.createElement('div');
-    actionRow.className = 'action-row';
-
-    const startBtn = document.createElement('button');
-    startBtn.type = 'button';
-    startBtn.className = 'btn-primary';
-    startBtn.textContent = 'START RACE';
-    startBtn.addEventListener('click', () => callbacks.onStart());
+    coinsPill.append(coinsLabel, this.totalCoinsEl);
 
     const garageBtn = document.createElement('button');
     garageBtn.type = 'button';
-    garageBtn.className = 'btn-secondary';
+    garageBtn.className = 'btn-secondary menu-nav-btn';
     garageBtn.textContent = 'GARAGE';
     garageBtn.addEventListener('click', () => callbacks.onOpenGarage());
 
     const settingsBtn = document.createElement('button');
     settingsBtn.type = 'button';
-    settingsBtn.className = 'btn-secondary';
+    settingsBtn.className = 'btn-secondary menu-nav-btn';
     settingsBtn.textContent = 'SETTINGS';
     settingsBtn.addEventListener('click', () => callbacks.onOpenSettings());
 
-    actionRow.append(startBtn, garageBtn, settingsBtn);
-    card.append(
-      title,
-      this.selectedCarEl,
-      statsGrid,
-      missionsPanel,
-      controlsSummary,
-      actionRow
-    );
-    this.root.appendChild(card);
+    topRight.append(bestPill, coinsPill, garageBtn, settingsBtn);
+    topBar.append(brandCol, topRight);
+
+    // Bottom strip: compact 3 missions on left + bold PLAY CTA on right (center stays 100% OPEN!)
+    const bottomBar = document.createElement('div');
+    bottomBar.className = 'menu-bottom-bar';
+
+    const leftFooter = document.createElement('div');
+    leftFooter.className = 'menu-missions-strip';
+
+    const missionsList = document.createElement('div');
+    missionsList.className = 'missions-list menu-missions-compact';
+    for (let i = 0; i < 3; i++) {
+      const refs = this.createMissionRow();
+      this.missionRows.push(refs);
+      missionsList.appendChild(refs.row);
+    }
+
+    const controlsHint = document.createElement('div');
+    controlsHint.className = 'menu-controls-hint';
+    controlsHint.textContent =
+      '◀/▶ Slide • ⚡Nitro ↺Drift ■Brake  |  PC: A/D • Shift • Space • S';
+
+    leftFooter.append(missionsList, controlsHint);
+
+    const startBtn = document.createElement('button');
+    startBtn.type = 'button';
+    startBtn.className = 'btn-primary menu-play-cta';
+    startBtn.innerHTML = '<span class="cta-main">PLAY ▶</span><span class="cta-sub">START RACE</span>';
+    startBtn.addEventListener('click', () => callbacks.onStart());
+
+    bottomBar.append(leftFooter, startBtn);
+    this.root.append(topBar, bottomBar);
     container.appendChild(this.root);
   }
 
@@ -131,7 +130,7 @@ export class MainMenu {
   }
 
   public setSelectedCar(carName: string): void {
-    this.selectedCarEl.textContent = `DRIVING: ${carName.toUpperCase()}`;
+    this.selectedCarEl.textContent = carName.toUpperCase();
   }
 
   public setMissions(missions: readonly MissionSlotState[]): void {
@@ -147,7 +146,7 @@ export class MainMenu {
       const prog = Math.min(target, Math.floor(slot.progress));
       const pct = Math.max(0, Math.min(100, Math.round((prog / target) * 100)));
       refs.titleEl.textContent = slot.def.title;
-      refs.rewardEl.textContent = `+${slot.def.rewardCoins} CR`;
+      refs.rewardEl.textContent = `+${slot.def.rewardCoins}`;
       refs.progressEl.textContent = `${prog.toLocaleString()}/${target.toLocaleString()}`;
       refs.fillEl.style.width = `${pct}%`;
     }
@@ -159,7 +158,7 @@ export class MainMenu {
 
   private createMissionRow(): MissionRowRefs {
     const row = document.createElement('div');
-    row.className = 'mission-item';
+    row.className = 'mission-item menu-mission-chip';
 
     const top = document.createElement('div');
     top.className = 'mission-top';
@@ -173,7 +172,7 @@ export class MainMenu {
     progressEl.textContent = '0/0';
     const rewardEl = document.createElement('span');
     rewardEl.className = 'mission-reward';
-    rewardEl.textContent = '+0 CR';
+    rewardEl.textContent = '+0';
     meta.append(progressEl, ' ', rewardEl);
     top.append(titleEl, meta);
 
