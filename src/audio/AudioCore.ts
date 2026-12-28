@@ -32,6 +32,17 @@ export function resumeSharedAudioContext(): AudioContext | null {
   return ctx;
 }
 
+export function suspendSharedAudioContext(): void {
+  if (!sharedCtx) return;
+  try {
+    if (sharedCtx.state === 'running') {
+      void sharedCtx.suspend().catch(() => {});
+    }
+  } catch {
+    // Ignore suspend errors
+  }
+}
+
 export function getSharedNoiseBuffer(ctx: AudioContext): AudioBuffer {
   if (sharedNoiseBuffer && sharedNoiseBuffer.sampleRate === ctx.sampleRate) {
     return sharedNoiseBuffer;

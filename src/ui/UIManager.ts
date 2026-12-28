@@ -34,11 +34,12 @@ export interface UIManagerCallbacks {
   onGaragePaintChange: (hex: number) => void;
   onGarageUnderglowChange: (hex: number) => void;
   onGarageRotateDrag: (deltaX: number) => void;
+  onExitApp?: () => void;
 }
 
 /**
  * Coordinates MainMenu, GarageScreen, SettingsModal, HudOverlay,
- * ControlTutorial, Pause overlay, and GameOverModal based on GamePhase.
+ * ControlTutorial, Pause overlay, Exit Confirmation, and GameOverModal based on GamePhase.
  */
 export class UIManager {
   private readonly mainMenu: MainMenu;
@@ -48,6 +49,7 @@ export class UIManager {
   private readonly tutorial: ControlTutorial;
   private readonly gameOver: GameOverModal;
   private readonly pauseRoot: HTMLDivElement;
+  private readonly exitConfirmRoot: HTMLDivElement;
   private readonly muteBtn: HTMLButtonElement;
 
   constructor(container: HTMLElement, callbacks: UIManagerCallbacks) {
@@ -155,6 +157,46 @@ export class UIManager {
     pauseCard.append(pauseTitle, pauseSub, pauseActions);
     this.pauseRoot.appendChild(pauseCard);
     container.appendChild(this.pauseRoot);
+
+    // Android Hardware Back Exit Confirmation Overlay (zero blur)
+    this.exitConfirmRoot = document.createElement('div');
+    this.exitConfirmRoot.className = 'overlay-backdrop settings-backdrop hidden';
+
+    const exitCard = document.createElement('div');
+    exitCard.className = 'cyber-card settings-card';
+
+    const exitTitle = document.createElement('h2');
+    exitTitle.className = 'cyber-title';
+    exitTitle.textContent = 'EXIT GAME?';
+
+    const exitSub = document.createElement('div');
+    exitSub.className = 'cyber-subtitle';
+    exitSub.textContent = 'YOUR PROGRESS IS SAVED';
+
+    const exitActions = document.createElement('div');
+    exitActions.className = 'action-row';
+
+    const stayBtn = document.createElement('button');
+    stayBtn.type = 'button';
+    stayBtn.className = 'btn-primary';
+    stayBtn.textContent = 'STAY';
+    stayBtn.addEventListener('click', () => {
+      this.hideExitConfirm();
+    });
+
+    const exitBtn = document.createElement('button');
+    exitBtn.type = 'button';
+    exitBtn.className = 'btn-secondary';
+    exitBtn.textContent = 'EXIT';
+    exitBtn.addEventListener('click', () => {
+      this.hideExitConfirm();
+      callbacks.onExitApp?.();
+    });
+
+    exitActions.append(stayBtn, exitBtn);
+    exitCard.append(exitTitle, exitSub, exitActions);
+    this.exitConfirmRoot.appendChild(exitCard);
+    container.appendChild(this.exitConfirmRoot);
   }
 
   private openSettingsFromExternal: (() => void) | null = null;
@@ -169,6 +211,22 @@ export class UIManager {
 
   public hideSettings(): void {
     this.settingsModal.hide();
+  }
+
+  public isSettingsVisible(): boolean {
+    return this.settingsModal.isVisible();
+  }
+
+  public showExitConfirm(): void {
+    this.exitConfirmRoot.classList.remove('hidden');
+  }
+
+  public hideExitConfirm(): void {
+    this.exitConfirmRoot.classList.add('hidden');
+  }
+
+  public isExitConfirmVisible(): boolean {
+    return !this.exitConfirmRoot.classList.contains('hidden');
   }
 
   public showTutorial(mode: SteeringMode, onDismiss?: () => void): void {
@@ -192,6 +250,10 @@ export class UIManager {
 
     if (phase !== 'PLAYING') {
       this.tutorial.hide(false);
+    }
+
+    if (phase !== 'MENU') {
+      this.hideExitConfirm();
     }
 
     if (phase !== 'MENU' && phase !== 'PAUSED') {
@@ -260,5 +322,6 @@ export class UIManager {
     this.tutorial.dispose();
     this.gameOver.dispose();
     this.pauseRoot.remove();
+    this.exitConfirmRoot.remove();
   }
 }

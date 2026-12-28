@@ -1,6 +1,8 @@
 import './style.css';
+import { App as CapApp } from '@capacitor/app';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { StatusBar } from '@capacitor/status-bar';
+import { resumeSharedAudioContext, suspendSharedAudioContext } from './audio/AudioCore';
 import { AudioManager } from './audio/AudioManager';
 import { SynthSfx } from './audio/SynthSfx';
 import {
@@ -546,6 +548,11 @@ async function bootstrap(): Promise<void> {
     onGaragePaintChange: handleGaragePaintChange,
     onGarageUnderglowChange: handleGarageUnderglowChange,
     onGarageRotateDrag: handleGarageRotateDrag,
+    onExitApp: () => {
+      void CapApp.exitApp().catch(() => {
+        // No-op in browser preview
+      });
+    },
   });
 
   uiManager.setSettingsOpener(() => {
@@ -575,7 +582,55 @@ async function bootstrap(): Promise<void> {
     if (document.hidden && phase === 'PLAYING') {
       setPhase('PAUSED');
     }
+    if (document.hidden) {
+      suspendSharedAudioContext();
+    } else if (!muted) {
+      resumeSharedAudioContext();
+    }
   });
+
+  // Android Hardware Back Button & App Pause/Resume Lifecycle (@capacitor/app)
+  try {
+    void CapApp.addListener('backButton', () => {
+      if (uiManager.isExitConfirmVisible()) {
+        uiManager.hideExitConfirm();
+        return;
+      }
+      if (uiManager.isSettingsVisible()) {
+        uiManager.hideSettings();
+        return;
+      }
+      if (phase === 'GARAGE' || phase === 'CRASHED') {
+        returnToMainMenu();
+      } else if (phase === 'PLAYING') {
+        pauseRun();
+      } else if (phase === 'PAUSED') {
+        resumeRun();
+      } else {
+        uiManager.showExitConfirm();
+      }
+    }).catch(() => {});
+
+    void CapApp.addListener('pause', () => {
+      inputManager.reset();
+      if (phase === 'PLAYING') {
+        setPhase('PAUSED');
+      }
+      sfx.setMuted(true);
+      audioManager.setMuted(true);
+      suspendSharedAudioContext();
+    }).catch(() => {});
+
+    void CapApp.addListener('resume', () => {
+      sfx.setMuted(muted);
+      audioManager.setMuted(muted);
+      if (!muted) {
+        resumeSharedAudioContext();
+      }
+    }).catch(() => {});
+  } catch {
+    // No-op in environments without Capacitor native bridge
+  }
 
   let lastTime = performance.now();
 
