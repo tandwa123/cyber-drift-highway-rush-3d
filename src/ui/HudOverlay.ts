@@ -18,6 +18,7 @@ export class HudOverlay {
   private readonly magnetPillEl: HTMLDivElement;
   private readonly shieldPillEl: HTMLDivElement;
   private readonly turboPillEl: HTMLDivElement;
+  private readonly blitzTimerEl: HTMLDivElement;
   private readonly countdownEl: HTMLDivElement;
   private readonly coinsEl: HTMLDivElement;
   private readonly speedPillEl: HTMLDivElement;
@@ -50,6 +51,7 @@ export class HudOverlay {
   private lastCameraMode: CameraMode | '' = '';
   private lastMagnetSecs = -1;
   private lastTurboSecs = -1;
+  private lastBlitzTenths = -1;
   private lastShieldActive = false;
 
   constructor(container: HTMLElement, onPause: () => void, onToggleCamera: () => void) {
@@ -120,6 +122,10 @@ export class HudOverlay {
     const powerupRow = document.createElement('div');
     powerupRow.className = 'hud-powerup-row';
 
+    this.blitzTimerEl = document.createElement('div');
+    this.blitzTimerEl.className = 'hud-powerup-pill blitz-timer hidden';
+    this.blitzTimerEl.textContent = '⏱ 60.0s';
+
     this.magnetPillEl = document.createElement('div');
     this.magnetPillEl.className = 'hud-powerup-pill magnet hidden';
     this.magnetPillEl.textContent = 'MAGNET 0s';
@@ -132,7 +138,7 @@ export class HudOverlay {
     this.turboPillEl.className = 'hud-powerup-pill turbo hidden';
     this.turboPillEl.textContent = 'MEGA TURBO 0s';
 
-    powerupRow.append(this.magnetPillEl, this.shieldPillEl, this.turboPillEl);
+    powerupRow.append(this.blitzTimerEl, this.magnetPillEl, this.shieldPillEl, this.turboPillEl);
     centerCluster.append(this.zoneEl, this.nitroWrapEl, powerupRow);
 
     // Right: Coins + Speed + FPS
@@ -190,7 +196,7 @@ export class HudOverlay {
     this.zoneBannerSubEl.textContent = 'CYAN METROPOLIS';
     this.zoneBannerEl.append(this.zoneBannerTagEl, this.zoneBannerTitleEl, this.zoneBannerSubEl);
 
-    // Callouts (Drift combo + Air Time + Near Miss popup)
+    // Callouts (Drift combo + Air Time / Takedown + Near Miss popup)
     const callouts = document.createElement('div');
     callouts.className = 'hud-callouts';
 
@@ -200,7 +206,7 @@ export class HudOverlay {
 
     this.airTimeToastEl = document.createElement('div');
     this.airTimeToastEl.className = 'airtime-toast';
-    this.airTimeToastEl.textContent = 'AIR TIME! +150';
+    this.airTimeToastEl.textContent = 'AIR TIME! +100% NITRO';
 
     this.closeCallToastEl = document.createElement('div');
     this.closeCallToastEl.className = 'nearmiss-toast';
@@ -280,8 +286,9 @@ export class HudOverlay {
       this.fpsEl.textContent = `${fps} FPS`;
     }
 
-    const zoneLabel =
-      snapshot.activeStageId && snapshot.stageTargetDist > 0
+    const zoneLabel = snapshot.isBlitzMode
+      ? `⚡ BLITZ • KO: ${snapshot.takedownsRun}`
+      : snapshot.activeStageId && snapshot.stageTargetDist > 0
         ? `STAGE ${snapshot.activeStageId}: ${dist.toLocaleString()} / ${snapshot.stageTargetDist.toLocaleString()}m`
         : snapshot.zoneName;
     if (zoneLabel !== this.lastZoneName) {
@@ -293,6 +300,21 @@ export class HudOverlay {
       this.lastCameraMode = snapshot.cameraMode;
       this.camBtn.textContent = snapshot.cameraMode === 'hood' ? 'CAM: HOOD' : 'CAM: CHASE';
       this.camBtn.classList.toggle('hood-active', snapshot.cameraMode === 'hood');
+    }
+
+    const blitzTenths = snapshot.isBlitzMode
+      ? Math.max(0, Math.ceil(snapshot.blitzTimeRemaining * 10))
+      : -1;
+    if (blitzTenths !== this.lastBlitzTenths) {
+      this.lastBlitzTenths = blitzTenths;
+      if (blitzTenths >= 0) {
+        this.blitzTimerEl.textContent = `⏱ ${(blitzTenths / 10).toFixed(1)}s`;
+        this.blitzTimerEl.classList.remove('hidden');
+        this.blitzTimerEl.classList.toggle('urgent', blitzTenths <= 100);
+      } else {
+        this.blitzTimerEl.classList.add('hidden');
+        this.blitzTimerEl.classList.remove('urgent');
+      }
     }
 
     const magnetSecs = snapshot.magnetRemaining > 0 ? Math.ceil(snapshot.magnetRemaining) : 0;
@@ -373,9 +395,9 @@ export class HudOverlay {
     }, 1150);
   }
 
-  public showAirTimeToast(points = 150): void {
-    this.airTimeToastEl.textContent = `AIR TIME! +${Math.floor(points)}`;
-    this.airTimeToastEl.classList.remove('show');
+  public showAirTimeToast(message = 'AIR TIME! +100% NITRO'): void {
+    this.airTimeToastEl.textContent = message;
+    this.airTimeToastEl.classList.remove('show', 'takedown');
     void this.airTimeToastEl.offsetWidth;
     this.airTimeToastEl.classList.add('show');
 
@@ -383,9 +405,26 @@ export class HudOverlay {
       window.clearTimeout(this.airTimeTimerId);
     }
     this.airTimeTimerId = window.setTimeout(() => {
-      this.airTimeToastEl.classList.remove('show');
+      this.airTimeToastEl.classList.remove('show', 'takedown');
       this.airTimeTimerId = null;
-    }, 1250);
+    }, 1350);
+  }
+
+  public showTakedownToast(bonusCr = 150, count = 1): void {
+    const total = bonusCr * Math.max(1, count);
+    this.airTimeToastEl.textContent =
+      count > 1 ? `TAKEDOWN! x${count} +${total} CR` : `TAKEDOWN! +${total} CR`;
+    this.airTimeToastEl.classList.remove('show', 'takedown');
+    void this.airTimeToastEl.offsetWidth;
+    this.airTimeToastEl.classList.add('show', 'takedown');
+
+    if (this.airTimeTimerId !== null) {
+      window.clearTimeout(this.airTimeTimerId);
+    }
+    this.airTimeTimerId = window.setTimeout(() => {
+      this.airTimeToastEl.classList.remove('show', 'takedown');
+      this.airTimeTimerId = null;
+    }, 1350);
   }
 
   public showMissionToast(title: string, rewardCoins: number): void {

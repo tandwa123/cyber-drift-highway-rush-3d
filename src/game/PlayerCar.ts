@@ -55,6 +55,7 @@ export interface PlayerCarStep {
   isBraking: boolean;
   driftAngle: number;
   nitroJustStarted: boolean;
+  justLanded: boolean;
 }
 
 export class PlayerCar {
@@ -91,6 +92,9 @@ export class PlayerCar {
   private _pitchAngle = 0;
   private _frontWheelSteer = 0;
   private _brakeIntensity = 1.5;
+  private _landingBounceY = 0;
+  private _landingBounceVel = 0;
+  private _launchedFromRamp = false;
 
   private _skidDistAccum = 0;
   private _smokeTimer = 0;
@@ -113,6 +117,7 @@ export class PlayerCar {
     isBraking: false,
     driftAngle: 0,
     nitroJustStarted: false,
+    justLanded: false,
   };
 
   constructor(scene: THREE.Scene) {
@@ -196,8 +201,9 @@ export class PlayerCar {
     if (this.y > 0.15) {
       return false;
     }
-    this.verticalVel = 14.5;
+    this.verticalVel = 15.2;
     this.isAirborne = true;
+    this._launchedFromRamp = true;
     return true;
   }
 
@@ -226,6 +232,9 @@ export class PlayerCar {
     this._pitchAngle = 0;
     this._frontWheelSteer = 0;
     this._brakeIntensity = 1.5;
+    this._landingBounceY = 0;
+    this._landingBounceVel = 0;
+    this._launchedFromRamp = false;
     this._skidDistAccum = 0;
     this._smokeTimer = 0;
 
@@ -247,6 +256,7 @@ export class PlayerCar {
 
     this.rig.group.position.set(0, 0, PLAYER_Z);
     this.rig.group.rotation.set(0, 0, 0);
+    this.rig.bodyGroup.position.y = 0;
     this.rig.bodyGroup.rotation.set(0, 0, 0);
     this.rig.brakeLightMat.emissiveIntensity = 1.5;
     this.rig.shieldMesh.visible = false;
@@ -353,7 +363,8 @@ export class PlayerCar {
 
     this.rig.group.position.x = this.x;
 
-    // Vertical parabolic jump physics
+    // Vertical parabolic jump physics + crisp suspension landing bounce
+    let justLanded = false;
     if (this.isAirborne || this.y > 0 || this.verticalVel > 0) {
       this.y += this.verticalVel * clampedDt;
       this.verticalVel -= 30 * clampedDt;
@@ -361,9 +372,23 @@ export class PlayerCar {
         this.y = 0;
         this.verticalVel = 0;
         this.isAirborne = false;
+        if (this._launchedFromRamp) {
+          this._launchedFromRamp = false;
+          justLanded = true;
+          this._landingBounceVel = -3.8;
+          this.nitro = 100;
+        }
       }
     }
+    if (Math.abs(this._landingBounceY) > 0.001 || Math.abs(this._landingBounceVel) > 0.01) {
+      this._landingBounceVel += (-this._landingBounceY * 140 - this._landingBounceVel * 14) * clampedDt;
+      this._landingBounceY = Math.max(-0.26, Math.min(0.18, this._landingBounceY + this._landingBounceVel * clampedDt));
+    } else {
+      this._landingBounceY = 0;
+      this._landingBounceVel = 0;
+    }
     this.rig.group.position.y = this.y;
+    this.rig.bodyGroup.position.y = this._landingBounceY;
 
     // Drift angle, body roll, body yaw, and jump/brake pitch
     const targetDriftAngle = this.isDrifting ? -steerInput * 0.34 : 0;
@@ -476,6 +501,7 @@ export class PlayerCar {
     this._stepResult.isBraking = this.isBraking;
     this._stepResult.driftAngle = this.driftAngle;
     this._stepResult.nitroJustStarted = nitroJustStarted;
+    this._stepResult.justLanded = justLanded;
     return this._stepResult;
   }
 

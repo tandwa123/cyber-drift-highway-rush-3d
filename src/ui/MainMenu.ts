@@ -2,6 +2,7 @@ import type { MissionSlotState } from '../game/MissionManager';
 
 export interface MainMenuCallbacks {
   onStart: () => void;
+  onStartBlitz: () => void;
   onOpenStages: () => void;
   onOpenDaily: () => void;
   onOpenGarage: () => void;
@@ -106,7 +107,7 @@ export class MainMenu {
     topRight.append(bestPill, coinsPill, dailyBtn, stagesBtn, garageBtn, settingsBtn);
     topBar.append(brandCol, topRight);
 
-    // Bottom strip: compact 3 missions on left + bold PLAY CTA on right (center stays 100% OPEN!)
+    // Bottom strip: compact 3 missions on left + BLITZ 60s + PLAY CTA on right
     const bottomBar = document.createElement('div');
     bottomBar.className = 'menu-bottom-bar';
 
@@ -127,13 +128,23 @@ export class MainMenu {
 
     leftFooter.append(missionsList, controlsHint);
 
+    const ctaGroup = document.createElement('div');
+    ctaGroup.className = 'menu-cta-group';
+
+    const blitzBtn = document.createElement('button');
+    blitzBtn.type = 'button';
+    blitzBtn.className = 'btn-secondary menu-blitz-cta';
+    blitzBtn.innerHTML = '<span class="cta-main">⚡ BLITZ</span><span class="cta-sub">60s RUSH</span>';
+    blitzBtn.addEventListener('click', () => callbacks.onStartBlitz());
+
     const startBtn = document.createElement('button');
     startBtn.type = 'button';
     startBtn.className = 'btn-primary menu-play-cta';
-    startBtn.innerHTML = '<span class="cta-main">PLAY ▶</span><span class="cta-sub">ENDLESS RUSH</span>';
+    startBtn.innerHTML = '<span class="cta-main">PLAY ▶</span><span class="cta-sub">ENDLESS</span>';
     startBtn.addEventListener('click', () => callbacks.onStart());
 
-    bottomBar.append(leftFooter, startBtn);
+    ctaGroup.append(blitzBtn, startBtn);
+    bottomBar.append(leftFooter, ctaGroup);
     this.root.append(topBar, bottomBar);
     container.appendChild(this.root);
   }

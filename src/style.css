@@ -2602,3 +2602,98 @@ body {
     margin: 8px 0 6px;
   }
 }
+
+/* =========================================================
+   HYBRID ARCADE PACK — BLITZ 60s, TAKEDOWN & AIR TIME
+   ========================================================= */
+
+.menu-cta-group {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  pointer-events: auto;
+  flex-shrink: 0;
+}
+
+.menu-cta-group .btn-secondary.menu-blitz-cta {
+  padding: 8px 16px;
+  border-radius: 12px;
+  border: 2px solid #ffd166;
+  background: linear-gradient(135deg, rgba(255, 190, 11, 0.24), rgba(255, 42, 133, 0.28));
+  color: #fff5d6;
+  box-shadow: 0 0 16px rgba(255, 209, 102, 0.38);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.05;
+  min-width: 108px;
+  white-space: nowrap;
+}
+
+.menu-cta-group .btn-secondary.menu-blitz-cta .cta-main {
+  font-size: clamp(0.76rem, 1.7vw, 0.94rem);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.menu-cta-group .btn-secondary.menu-blitz-cta .cta-sub {
+  font-size: 0.54rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #ffd166;
+  margin-top: 2px;
+}
+
+.stage-header-actions .btn-secondary.stage-blitz-btn {
+  padding: 6px 10px;
+  font-size: 0.68rem;
+  border-color: #ffd166;
+  color: #ffe8a3;
+  background: rgba(255, 190, 11, 0.16);
+  white-space: nowrap;
+}
+
+.hud-powerup-pill.blitz-timer {
+  background: rgba(16, 8, 42, 0.9);
+  border: 1.5px solid #ffd166;
+  color: #fff5d6;
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 14px rgba(255, 209, 102, 0.45);
+}
+
+.hud-powerup-pill.blitz-timer.urgent {
+  background: rgba(255, 42, 133, 0.34);
+  border-color: #ff2a85;
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(255, 42, 133, 0.8);
+  animation: blitzUrgent 0.5s ease-in-out infinite alternate;
+}
+
+@keyframes blitzUrgent {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.08);
+  }
+}
+
+.airtime-toast.takedown {
+  border-color: #ff2a85;
+  background: linear-gradient(90deg, rgba(255, 42, 133, 0.34), rgba(255, 190, 11, 0.32));
+  box-shadow: 0 0 26px rgba(255, 42, 133, 0.7);
+}
+
+@media (max-height: 440px) {
+  .menu-cta-group .btn-secondary.menu-blitz-cta {
+    padding: 7px 12px;
+    min-width: 96px;
+  }
+
+  .menu-play-cta {
+    min-width: 126px;
+    padding: 8px 18px;
+  }
+}

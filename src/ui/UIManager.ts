@@ -17,6 +17,7 @@ import { StageSelectModal } from './StageSelectModal';
 
 export interface UIManagerCallbacks {
   onStart: () => void;
+  onStartBlitz: () => void;
   onStartStage: (stageId: number) => void;
   onNextStage: () => void;
   onOpenStages: () => void;
@@ -74,6 +75,7 @@ export class UIManager {
   constructor(container: HTMLElement, callbacks: UIManagerCallbacks) {
     this.mainMenu = new MainMenu(container, {
       onStart: callbacks.onStart,
+      onStartBlitz: callbacks.onStartBlitz,
       onOpenStages: callbacks.onOpenStages,
       onOpenDaily: callbacks.onOpenDaily,
       onOpenGarage: callbacks.onOpenGarage,
@@ -90,6 +92,10 @@ export class UIManager {
       onSelectEndless: () => {
         this.stageSelect.hide();
         callbacks.onStart();
+      },
+      onSelectBlitz: () => {
+        this.stageSelect.hide();
+        callbacks.onStartBlitz();
       },
       onClose: () => this.stageSelect.hide(),
     });
@@ -350,7 +356,7 @@ export class UIManager {
       this.settingsModal.hide();
     }
 
-    if (phase === 'CRASHED' && snapshot) {
+    if ((phase === 'CRASHED' || phase === 'BLITZ_COMPLETE') && snapshot) {
       this.gameOver.show(snapshot, missions, completedThisRun);
     } else {
       this.gameOver.hide();
@@ -386,8 +392,12 @@ export class UIManager {
     this.hud.showCloseCallToast(combo, count, bonusCr);
   }
 
-  public showAirTimeToast(points = 150): void {
-    this.hud.showAirTimeToast(points);
+  public showAirTimeToast(message = 'AIR TIME! +100% NITRO'): void {
+    this.hud.showAirTimeToast(message);
+  }
+
+  public showTakedownToast(bonusCr = 150, count = 1): void {
+    this.hud.showTakedownToast(bonusCr, count);
   }
 
   public showMissionToast(title: string, rewardCoins: number): void {

@@ -28,6 +28,7 @@ import { STAGES, getStageDef, type StageDef } from './config/stages';
 import { GameEngine } from './engine/GameEngine';
 import { BossManager } from './game/BossManager';
 import type { GamePhase, RunSnapshot } from './game/GameState';
+import { GhostCar } from './game/GhostCar';
 import { HighwayManager } from './game/HighwayManager';
 import { MissionManager } from './game/MissionManager';
 import { PickupManager } from './game/PickupManager';
@@ -43,6 +44,7 @@ import { UIManager } from './ui/UIManager';
 
 const COUNTDOWN_DURATION = 2.55;
 const CRASH_SLOWMO_DURATION = 0.3;
+const BLITZ_DURATION_SEC = 60;
 
 async function initCapacitorShell(): Promise<void> {
   try {
@@ -78,6 +80,7 @@ async function bootstrap(): Promise<void> {
   const pickupManager = new PickupManager(engine.scene);
   const vfxManager = new VfxManager(engine.scene);
   const bossManager = new BossManager(engine.scene);
+  const ghostCar = new GhostCar(engine.scene);
   vfxManager.setQuality(saveData.quality);
   const scoreSystem = new ScoreSystem(saveData.highScore, saveData.totalCoins);
   const missionManager = new MissionManager(saveData.missions);
@@ -110,9 +113,14 @@ async function bootstrap(): Promise<void> {
   let currentZoneName = 'NEON NIGHT CITY';
   let showTutorialOnNextPlay = !saveData.tutorialSeen;
 
-  // Master Overhaul: Stage, Countdown, Crash Slow-Mo & Run Metrics
+  // Master Overhaul + Hybrid Arcade Pack: Stage, Blitz, Ghost, Countdown, Crash Slow-Mo & Run Metrics
   let activeStageId: number | null = null;
   let stageZoneStartDist = 0;
+  let isBlitzMode = false;
+  let blitzTimeRemaining = BLITZ_DURATION_SEC;
+  let isNewBlitzBest = false;
+  let takedownsRun = 0;
+  let runTimeSec = 0;
   let countdownTimer = 0;
   let lastCountdownLabel = '';
   let crashSlowMoTimer = 0;
@@ -157,6 +165,16 @@ async function bootstrap(): Promise<void> {
     void storage.saveAll(saveData);
   };
 
+  const saveBestGhostIfEarned = (): void => {
+    const state = scoreSystem.getState();
+    if (state.isNewBest || isNewBlitzBest) {
+      const recorded = ghostCar.getRecordedSamples();
+      if (recorded.length >= 6) {
+        saveData.ghostSamples = recorded;
+      }
+    }
+  };
+
   const computeNextLockedCar = (): { name: string; gapCr: number } => {
     const total = scoreSystem.getState().totalCoins;
     for (let i = 0; i < CARS.length; i++) {
@@ -186,6 +204,7 @@ async function bootstrap(): Promise<void> {
     coinsRun: 0,
     totalCoins: saveData.totalCoins,
     nearMisses: 0,
+    takedownsRun: 0,
     driftMetersRun: 0,
     nitroUsesRun: 0,
     bossDodgesRun: 0,
@@ -204,6 +223,10 @@ async function bootstrap(): Promise<void> {
     stageTargetDist: 0,
     stageEarnedStars: 0,
     stageRewardCr: 0,
+    isBlitzMode: false,
+    blitzTimeRemaining: BLITZ_DURATION_SEC,
+    blitzBestScore: saveData.blitzBestScore,
+    isNewBlitzBest: false,
     nextLockedCarName: '',
     nextLockedCarGapCr: 0,
   };
@@ -219,6 +242,7 @@ async function bootstrap(): Promise<void> {
     snapshot.coinsRun = state.coinsRun;
     snapshot.totalCoins = state.totalCoins;
     snapshot.nearMisses = state.nearMisses;
+    snapshot.takedownsRun = takedownsRun;
     snapshot.driftMetersRun = Math.floor(driftMetersRun);
     snapshot.nitroUsesRun = playerCar.nitroUsesCount;
     snapshot.bossDodgesRun = bossDodgesRun;
@@ -239,6 +263,10 @@ async function bootstrap(): Promise<void> {
     snapshot.stageTargetDist = stageDef?.targetDist ?? 0;
     snapshot.stageEarnedStars = stageEarnedStars;
     snapshot.stageRewardCr = stageRewardCr;
+    snapshot.isBlitzMode = isBlitzMode;
+    snapshot.blitzTimeRemaining = blitzTimeRemaining;
+    snapshot.blitzBestScore = saveData.blitzBestScore;
+    snapshot.isNewBlitzBest = isNewBlitzBest;
     snapshot.nextLockedCarName = nextCar.name;
     snapshot.nextLockedCarGapCr = nextCar.gapCr;
   };
@@ -280,6 +308,9 @@ async function bootstrap(): Promise<void> {
       inputManager.reset();
       sfx.updateEngine(0, false, false);
     }
+    if (nextPhase !== 'PLAYING' && nextPhase !== 'PAUSED') {
+      ghostCar.setVisible(false);
+    }
     audioManager.setPausedDuck(nextPhase === 'PAUSED');
 
     if (nextPhase === 'MENU') {
@@ -302,16 +333,26 @@ async function bootstrap(): Promise<void> {
     audioManager.startMusic();
   };
 
-  const beginRun = (stageId: number | null): void => {
+  const beginRun = (stageId: number | null, blitz = false): void => {
     unlockAudio();
     sfx.playClick();
 
-    activeStageId = stageId;
+    activeStageId = blitz ? null : stageId;
+    isBlitzMode = blitz;
+    blitzTimeRemaining = BLITZ_DURATION_SEC;
+    isNewBlitzBest = false;
+    takedownsRun = 0;
+    runTimeSec = 0;
+
     const stageDef = getActiveStageDef();
     stageZoneStartDist = stageDef?.zoneStartDist ?? 0;
 
     applySelectedCarToPlayer(saveData.selectedCarId);
     playerCar.reset();
+    if (blitz) {
+      // Give Blitz runners a fast start with full Nitro ready to ram!
+      playerCar.nitro = 100;
+    }
 
     // Apply any unclaimed-start boost earned from Daily Login Rewards
     if (saveData.daily.pendingBoost !== 'none') {
@@ -328,6 +369,7 @@ async function bootstrap(): Promise<void> {
     pickupManager.reset();
     vfxManager.reset();
     bossManager.reset();
+    ghostCar.startRun(saveData.ghostSamples);
     scoreSystem.resetRun();
     completedMissionsThisRun.length = 0;
     reviveUsed = false;
@@ -343,7 +385,11 @@ async function bootstrap(): Promise<void> {
 
     const startZoneId = stageDef?.zoneId ?? 'night_city';
     currentZoneId = startZoneId;
-    currentZoneName = stageDef ? stageDef.title.toUpperCase() : 'NEON NIGHT CITY';
+    currentZoneName = blitz
+      ? 'BLITZ 60s RUSH'
+      : stageDef
+        ? stageDef.title.toUpperCase()
+        : 'NEON NIGHT CITY';
     audioManager.setZoneMood(startZoneId);
     playerCar.rig.group.scale.set(1, 1, 1);
     engine.cameraRig.setMode(cameraMode);
@@ -358,9 +404,10 @@ async function bootstrap(): Promise<void> {
     uiManager.updateHud(snapshot);
   };
 
-  const startEndlessRun = (): void => beginRun(null);
-  const startStageRun = (stageId: number): void => beginRun(stageId);
-  const restartCurrentRun = (): void => beginRun(activeStageId);
+  const startEndlessRun = (): void => beginRun(null, false);
+  const startBlitzRun = (): void => beginRun(null, true);
+  const startStageRun = (stageId: number): void => beginRun(stageId, false);
+  const restartCurrentRun = (): void => beginRun(activeStageId, isBlitzMode);
 
   const handleNextStage = (): void => {
     if (activeStageId !== null && activeStageId < STAGES.length) {
@@ -720,6 +767,7 @@ async function bootstrap(): Promise<void> {
 
   const uiManager = new UIManager(uiRoot, {
     onStart: startEndlessRun,
+    onStartBlitz: startBlitzRun,
     onStartStage: startStageRun,
     onNextStage: handleNextStage,
     onOpenStages: openStages,
@@ -817,7 +865,12 @@ async function bootstrap(): Promise<void> {
         uiManager.hideStageSelect();
         return;
       }
-      if (phase === 'GARAGE' || phase === 'CRASHED' || phase === 'STAGE_CLEAR') {
+      if (
+        phase === 'GARAGE' ||
+        phase === 'CRASHED' ||
+        phase === 'STAGE_CLEAR' ||
+        phase === 'BLITZ_COMPLETE'
+      ) {
         returnToMainMenu();
       } else if (phase === 'PLAYING') {
         pauseRun();
@@ -954,7 +1007,9 @@ async function bootstrap(): Promise<void> {
           });
         } else {
           const st = getActiveStageDef();
-          if (st) {
+          if (isBlitzMode) {
+            uiManager.showZoneBanner(1, 'BLITZ 60s RUSH', 'RAM TRAFFIC • MAX SCORE');
+          } else if (st) {
             uiManager.showZoneBanner(st.id, st.title.toUpperCase(), `TARGET: ${st.targetDist}m`);
           } else {
             uiManager.showZoneBanner(1, 'NEON NIGHT CITY', 'CYAN METROPOLIS • ENDLESS');
@@ -972,9 +1027,18 @@ async function bootstrap(): Promise<void> {
         engine.cameraRig.update(slowDt, playerCar.x, 0.2, playerCar.driftAngle, false, playerCar.crashShake);
 
         if (crashSlowMoTimer <= 0) {
+          saveBestGhostIfEarned();
+          if (isBlitzMode) {
+            const finalScore = Math.floor(scoreSystem.getState().score);
+            if (finalScore > saveData.blitzBestScore) {
+              saveData.blitzBestScore = finalScore;
+              isNewBlitzBest = true;
+              saveBestGhostIfEarned();
+            }
+          }
           persistSave();
           refreshMenuMeta();
-          setPhase('CRASHED');
+          setPhase(isBlitzMode ? 'BLITZ_COMPLETE' : 'CRASHED');
         }
         engine.render();
         requestAnimationFrame(frame);
@@ -983,12 +1047,41 @@ async function bootstrap(): Promise<void> {
 
       const dt = rawDt;
       elapsedTime += dt;
+      runTimeSec += dt;
+
+      // 60-Second Blitz Mode timer
+      if (isBlitzMode) {
+        blitzTimeRemaining = Math.max(0, blitzTimeRemaining - dt);
+        if (blitzTimeRemaining <= 0) {
+          const finalScore = Math.floor(scoreSystem.getState().score);
+          if (finalScore > saveData.blitzBestScore) {
+            saveData.blitzBestScore = finalScore;
+            isNewBlitzBest = true;
+          }
+          saveBestGhostIfEarned();
+          persistSave();
+          refreshMenuMeta();
+          sfx.playStageClear();
+          haptics.medium();
+          uiManager.setBossAlert(false);
+          setPhase('BLITZ_COMPLETE');
+          engine.render();
+          requestAnimationFrame(frame);
+          return;
+        }
+      }
+
       const input = inputManager.getState();
       const carStep = playerCar.update(dt, input, elapsedTime);
       const { halfW, halfL } = playerCar.getHalfExtents();
       const currentDist = scoreSystem.getState().distanceMeters;
       const isInvuln =
         playerCar.y > 1.05 || playerCar.invulnTimer > 0 || playerCar.megaTurboTimer > 0;
+      const canRamSmall =
+        playerCar.isNitroActive || playerCar.hasShield || playerCar.megaTurboTimer > 0;
+
+      // Update translucent Rival Ghost Car alongside player
+      ghostCar.update(dt, runTimeSec, playerCar.x, currentDist);
 
       const trafficResult = trafficManager.update(
         dt,
@@ -997,15 +1090,26 @@ async function bootstrap(): Promise<void> {
         halfW,
         halfL,
         stageZoneStartDist + currentDist,
-        isInvuln
+        isInvuln,
+        canRamSmall
       );
 
-      if (trafficResult.knockedOutCount > 0) {
-        scoreSystem.addAirTimeBonus(trafficResult.knockedOutCount * 100);
-        closeCallShake = Math.min(0.6, closeCallShake + 0.35);
-        vfxManager.emitSparks(playerCar.x, 0.85, -1.2, 16, 6.8, 0xffd166);
-        sfx.playShieldBreak();
-        haptics.medium();
+      if (trafficResult.takedownCount > 0) {
+        takedownsRun += trafficResult.takedownCount;
+        scoreSystem.addBonusCoins(trafficResult.takedownCount * 150);
+        scoreSystem.addAirTimeBonus(trafficResult.takedownCount * 200);
+        closeCallShake = Math.min(0.62, closeCallShake + 0.38);
+        vfxManager.emitSparks(
+          trafficResult.takedownX,
+          0.95,
+          trafficResult.takedownZ,
+          20,
+          7.6,
+          0xff2a85
+        );
+        sfx.playTakedown(takedownsRun);
+        haptics.heavy();
+        uiManager.showTakedownToast(150, trafficResult.takedownCount);
       }
 
       if (trafficResult.crashed) {
@@ -1060,9 +1164,16 @@ async function bootstrap(): Promise<void> {
       }
       if (pickupResult.rampHit && playerCar.triggerJump()) {
         scoreSystem.addAirTimeBonus(150);
+        vfxManager.emitSparks(playerCar.x, 0.4, 0.8, 12, 5.2, 0x38bdf8);
         sfx.playJump();
         haptics.medium();
-        uiManager.showAirTimeToast(150);
+      }
+      if (carStep.justLanded) {
+        closeCallShake = Math.max(closeCallShake, 0.25);
+        vfxManager.emitSparks(playerCar.x, 0.25, 0.9, 16, 6.0, 0xffd166);
+        sfx.playJumpLand();
+        haptics.medium();
+        uiManager.showAirTimeToast('AIR TIME! +100% NITRO');
       }
       if (trafficResult.hornTriggered) {
         sfx.playHorn();

@@ -16,10 +16,12 @@ export interface GameOverCallbacks {
  */
 export class GameOverModal {
   private readonly root: HTMLDivElement;
+  private readonly titleEl: HTMLHeadingElement;
   private readonly newBestEl: HTMLDivElement;
   private readonly hookEl: HTMLDivElement;
   private readonly scoreEl: HTMLDivElement;
   private readonly distEl: HTMLDivElement;
+  private readonly missLabelEl: HTMLDivElement;
   private readonly nearMissEl: HTMLDivElement;
   private readonly coinsEl: HTMLDivElement;
   private readonly missionSummaryEl: HTMLDivElement;
@@ -33,9 +35,9 @@ export class GameOverModal {
     const card = document.createElement('div');
     card.className = 'cyber-card gameover-card';
 
-    const title = document.createElement('h2');
-    title.className = 'cyber-title';
-    title.textContent = 'SYSTEM CRASH';
+    this.titleEl = document.createElement('h2');
+    this.titleEl.className = 'cyber-title';
+    this.titleEl.textContent = 'SYSTEM CRASH';
 
     this.newBestEl = document.createElement('div');
     this.newBestEl.className = 'new-best-badge hidden';
@@ -54,6 +56,7 @@ export class GameOverModal {
     this.distEl = distBox.valueEl;
 
     const missBox = this.createStatBox('NEAR MISS', 'magenta');
+    this.missLabelEl = missBox.labelEl;
     this.nearMissEl = missBox.valueEl;
 
     const coinsBox = this.createStatBox('CR EARNED', 'gold');
@@ -108,7 +111,7 @@ export class GameOverModal {
 
     actionRow.append(restartBtn, menuBtn);
     card.append(
-      title,
+      this.titleEl,
       this.newBestEl,
       this.hookEl,
       statsGrid,
@@ -125,15 +128,25 @@ export class GameOverModal {
     missions?: readonly MissionSlotState[],
     completedThisRun?: readonly MissionDef[]
   ): void {
+    const isBlitzEnd = snapshot.phase === 'BLITZ_COMPLETE';
+    this.titleEl.textContent = isBlitzEnd ? 'BLITZ COMPLETE!' : 'SYSTEM CRASH';
     this.scoreEl.textContent = Math.floor(snapshot.score).toLocaleString();
     this.distEl.textContent = `${Math.floor(snapshot.distanceMeters).toLocaleString()} m`;
-    this.nearMissEl.textContent = String(snapshot.nearMisses);
+    this.missLabelEl.textContent = isBlitzEnd ? 'TAKEDOWNS' : 'NEAR MISS';
+    this.nearMissEl.textContent = String(isBlitzEnd ? snapshot.takedownsRun : snapshot.nearMisses);
     this.coinsEl.textContent = `+${Math.floor(snapshot.coinsRun).toLocaleString()}`;
-    this.newBestEl.classList.toggle('hidden', !snapshot.isNewBest);
+
+    const showBest = isBlitzEnd ? snapshot.isNewBlitzBest : snapshot.isNewBest;
+    this.newBestEl.textContent = isBlitzEnd ? 'NEW BLITZ BEST!' : 'NEW BEST!';
+    this.newBestEl.classList.toggle('hidden', !showBest);
 
     // Smart post-crash hook
     const hookParts: string[] = [];
-    if (snapshot.activeStageId && snapshot.stageTargetDist > 0) {
+    if (isBlitzEnd) {
+      hookParts.push(
+        `Blitz Best: ${Math.floor(snapshot.blitzBestScore).toLocaleString()} • Near Misses: ${snapshot.nearMisses}`
+      );
+    } else if (snapshot.activeStageId && snapshot.stageTargetDist > 0) {
       const rem = Math.max(1, Math.ceil(snapshot.stageTargetDist - snapshot.distanceMeters));
       hookParts.push(`Only ${rem.toLocaleString()}m left to clear Stage ${snapshot.activeStageId}!`);
     } else if (!snapshot.isNewBest && snapshot.highScore > snapshot.score) {
@@ -157,7 +170,7 @@ export class GameOverModal {
       this.hookEl.classList.add('hidden');
     }
 
-    this.reviveBtn.classList.toggle('hidden', snapshot.reviveUsed);
+    this.reviveBtn.classList.toggle('hidden', isBlitzEnd || snapshot.reviveUsed);
     this.doubleCoinsBtn.classList.toggle(
       'hidden',
       snapshot.coinsDoubled || snapshot.coinsRun <= 0
@@ -191,7 +204,7 @@ export class GameOverModal {
   private createStatBox(
     label: string,
     accentClass: string
-  ): { box: HTMLDivElement; valueEl: HTMLDivElement } {
+  ): { box: HTMLDivElement; labelEl: HTMLDivElement; valueEl: HTMLDivElement } {
     const box = document.createElement('div');
     box.className = 'stat-box';
     const labelEl = document.createElement('div');
@@ -201,6 +214,6 @@ export class GameOverModal {
     valueEl.className = accentClass ? `stat-value ${accentClass}` : 'stat-value';
     valueEl.textContent = '0';
     box.append(labelEl, valueEl);
-    return { box, valueEl };
+    return { box, labelEl, valueEl };
   }
 }

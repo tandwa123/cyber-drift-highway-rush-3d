@@ -30,6 +30,7 @@ interface TrafficVehicle {
   blinkDir: -1 | 1;
   startX: number;
   x: number;
+  y: number;
   z: number;
   halfW: number;
   halfL: number;
@@ -37,6 +38,13 @@ interface TrafficVehicle {
   nearMissed: boolean;
   hornFlashed: boolean;
   highBeamTimer: number;
+  isLaunched: boolean;
+  launchVx: number;
+  launchVy: number;
+  launchVz: number;
+  launchRotX: number;
+  launchRotY: number;
+  launchRotZ: number;
 }
 
 export interface TrafficUpdateResult {
@@ -45,6 +53,9 @@ export interface TrafficUpdateResult {
   closeCallCombo: number;
   hornTriggered: boolean;
   knockedOutCount: number;
+  takedownCount: number;
+  takedownX: number;
+  takedownZ: number;
 }
 
 const LANE_COUNT = LANE_CENTERS.length;
@@ -99,6 +110,9 @@ export class TrafficManager {
     closeCallCombo: 0,
     hornTriggered: false,
     knockedOutCount: 0,
+    takedownCount: 0,
+    takedownX: 0,
+    takedownZ: 0,
   };
 
   constructor(scene: THREE.Scene) {
@@ -128,6 +142,7 @@ export class TrafficManager {
           blinkDir: 1,
           startX: 0,
           x: 0,
+          y: 0,
           z: SPAWN_Z,
           halfW: TRAFFIC_SPECS.sedan.halfWidth,
           halfL: TRAFFIC_SPECS.sedan.halfLength,
@@ -135,11 +150,19 @@ export class TrafficManager {
           nearMissed: false,
           hornFlashed: false,
           highBeamTimer: 0,
+          isLaunched: false,
+          launchVx: 0,
+          launchVy: 0,
+          launchVz: 0,
+          launchRotX: 0,
+          launchRotY: 0,
+          launchRotZ: 0,
         };
       },
       (item) => {
         item.group.visible = false;
-        item.group.rotation.y = 0;
+        item.group.rotation.set(0, 0, 0);
+        item.group.position.set(0, 0, SPAWN_Z);
         item.activeRig.leftBlinker.visible = false;
         item.activeRig.rightBlinker.visible = false;
         item.activeRig.highBeamCones.visible = false;
@@ -148,6 +171,8 @@ export class TrafficManager {
         item.nearMissed = false;
         item.hornFlashed = false;
         item.highBeamTimer = 0;
+        item.isLaunched = false;
+        item.y = 0;
         item.z = SPAWN_Z;
       },
       POOL_SIZES.traffic
@@ -187,7 +212,8 @@ export class TrafficManager {
     playerHalfW: number,
     playerHalfL: number,
     distanceMeters: number,
-    invulnerable = false
+    invulnerable = false,
+    canRamSmall = false
   ): TrafficUpdateResult {
     const clampedDt = dt > 0 ? dt : 0;
     this._blinkClock += clampedDt;
@@ -203,6 +229,9 @@ export class TrafficManager {
     let nearMissCount = 0;
     let hornTriggered = false;
     let knockedOutCount = 0;
+    let takedownCount = 0;
+    let takedownX = 0;
+    let takedownZ = 0;
 
     for (let l = 0; l < LANE_COUNT; l++) {
       this._laneMinZ[l] = DESPAWN_Z;
@@ -213,6 +242,23 @@ export class TrafficManager {
 
     for (let i = active.length - 1; i >= 0; i--) {
       const v = active[i]!;
+
+      // Animate vehicles launched into the air by Nitro Takedown / Cyber Ram!
+      if (v.isLaunched) {
+        v.x += v.launchVx * clampedDt;
+        v.y += v.launchVy * clampedDt;
+        v.z += (v.launchVz + playerSpeed * 0.45) * clampedDt;
+        v.launchVy -= 28 * clampedDt;
+        v.group.position.set(v.x, v.y, v.z);
+        v.group.rotation.x += v.launchRotX * clampedDt;
+        v.group.rotation.y += v.launchRotY * clampedDt;
+        v.group.rotation.z += v.launchRotZ * clampedDt;
+        if (v.y < -3 || v.z > DESPAWN_Z + 12 || Math.abs(v.x) > 36) {
+          this._pool.release(v);
+        }
+        continue;
+      }
+
       v.z += (playerSpeed - v.forwardSpeed) * clampedDt;
 
       this.updateVehicleLaneAI(v, clampedDt, blinkOn);
@@ -243,11 +289,25 @@ export class TrafficManager {
       const hitZ = dz < v.halfL + playerHalfL - 0.18;
 
       if (hitX && hitZ) {
-        if (!invulnerable) {
-          crashed = true;
-        } else {
+        const isSmallVehicle = v.kind === 'sedan' || v.kind === 'suv';
+        if (invulnerable || (canRamSmall && isSmallVehicle)) {
+          const dir = v.x >= playerX ? 1 : -1;
+          v.isLaunched = true;
+          v.launchVx = dir * (16 + Math.random() * 8);
+          v.launchVy = 11 + Math.random() * 5;
+          v.launchVz = -26 - Math.random() * 14;
+          v.launchRotX = (Math.random() - 0.5) * 8;
+          v.launchRotY = dir * (6 + Math.random() * 5);
+          v.launchRotZ = -dir * (7 + Math.random() * 5);
+          v.activeRig.leftBlinker.visible = false;
+          v.activeRig.rightBlinker.visible = false;
+          v.activeRig.highBeamCones.visible = false;
           knockedOutCount += 1;
-          this._pool.release(v);
+          takedownCount += 1;
+          takedownX = v.x;
+          takedownZ = v.z;
+        } else {
+          crashed = true;
         }
         continue;
       }
@@ -305,6 +365,9 @@ export class TrafficManager {
     this._result.closeCallCombo = this._closeCallCombo;
     this._result.hornTriggered = hornTriggered;
     this._result.knockedOutCount = knockedOutCount;
+    this._result.takedownCount = takedownCount;
+    this._result.takedownX = takedownX;
+    this._result.takedownZ = takedownZ;
     return this._result;
   }
 

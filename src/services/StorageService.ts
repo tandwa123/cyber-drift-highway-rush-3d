@@ -34,6 +34,8 @@ export interface DailyRewardSave {
 export interface SaveData {
   saveVersion: number;
   highScore: number;
+  blitzBestScore: number;
+  ghostSamples: number[]; // flat [timeSec, x, distMeters, ...] max 360 numbers (~2 KB)
   totalCoins: number;
   quality: QualityPreset;
   selectedCarId: CarId;
@@ -126,6 +128,8 @@ export function createDefaultSaveData(): SaveData {
   return {
     saveVersion: CURRENT_SAVE_VERSION,
     highScore: 0,
+    blitzBestScore: 0,
+    ghostSamples: [],
     totalCoins: 0,
     quality: 'medium',
     selectedCarId: 'viper',
@@ -299,9 +303,24 @@ export class StorageService {
     const rawDaily = raw.daily as Record<string, unknown> | undefined;
     const rawSettings = raw.settings as Record<string, unknown> | undefined;
 
+    const ghostSamples: number[] = [];
+    if (Array.isArray(raw.ghostSamples)) {
+      const len = Math.min(360, Math.floor(raw.ghostSamples.length / 3) * 3);
+      for (let i = 0; i < len; i++) {
+        const val = raw.ghostSamples[i];
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          ghostSamples.push(Math.round(val * 100) / 100);
+        }
+      }
+      // Ensure triplet alignment
+      ghostSamples.length = Math.floor(ghostSamples.length / 3) * 3;
+    }
+
     return {
       saveVersion: CURRENT_SAVE_VERSION,
       highScore: clampInt(raw.highScore, 0, 1e9, 0),
+      blitzBestScore: clampInt(raw.blitzBestScore, 0, 1e9, 0),
+      ghostSamples,
       totalCoins: clampInt(raw.totalCoins, 0, 1e9, 0),
       quality: parseQuality(raw.quality, 'medium'),
       selectedCarId,

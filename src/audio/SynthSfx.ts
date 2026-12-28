@@ -568,6 +568,90 @@ export class SynthSfx {
     }
   }
 
+  /**
+   * Crunchy rising synth hit for Nitro Takedown / Cyber Ram combat.
+   */
+  public playTakedown(combo = 1): void {
+    try {
+      const ctx = this.ensureReadyContext();
+      if (!ctx || !this.masterGain) return;
+
+      const safeCombo = Math.max(1, Math.min(6, combo));
+      const pitch = 1 + (safeCombo - 1) * 0.1;
+      const now = ctx.currentTime;
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(160 * pitch, now);
+      osc.frequency.exponentialRampToValueAtTime(420 * pitch, now + 0.08);
+      osc.frequency.exponentialRampToValueAtTime(62, now + 0.28);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.2, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.31);
+
+      // Rising metallic reward ping
+      const ping = ctx.createOscillator();
+      const pGain = ctx.createGain();
+      ping.type = 'triangle';
+      ping.frequency.setValueAtTime(523.25 * pitch, now + 0.04);
+      ping.frequency.exponentialRampToValueAtTime(1046.5 * pitch, now + 0.19);
+      pGain.gain.setValueAtTime(0.001, now + 0.04);
+      pGain.gain.linearRampToValueAtTime(0.14, now + 0.06);
+      pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+      ping.connect(pGain);
+      pGain.connect(this.masterGain);
+      ping.start(now + 0.04);
+      ping.stop(now + 0.26);
+    } catch {
+      // Ignore Web Audio errors
+    }
+  }
+
+  /**
+   * Satisfying suspension landing thud + bright recharge chime for Jump Ramp landings.
+   */
+  public playJumpLand(): void {
+    try {
+      const ctx = this.ensureReadyContext();
+      if (!ctx || !this.masterGain) return;
+
+      const now = ctx.currentTime;
+      const thud = ctx.createOscillator();
+      const tGain = ctx.createGain();
+      thud.type = 'sine';
+      thud.frequency.setValueAtTime(125, now);
+      thud.frequency.exponentialRampToValueAtTime(42, now + 0.18);
+      tGain.gain.setValueAtTime(0.22, now);
+      tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      thud.connect(tGain);
+      tGain.connect(this.masterGain);
+      thud.start(now);
+      thud.stop(now + 0.21);
+
+      const chime = ctx.createOscillator();
+      const cGain = ctx.createGain();
+      chime.type = 'triangle';
+      chime.frequency.setValueAtTime(659.25, now + 0.04);
+      chime.frequency.setValueAtTime(987.77, now + 0.1);
+      cGain.gain.setValueAtTime(0.001, now + 0.04);
+      cGain.gain.linearRampToValueAtTime(0.13, now + 0.06);
+      cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      chime.connect(cGain);
+      cGain.connect(this.masterGain);
+      chime.start(now + 0.04);
+      chime.stop(now + 0.27);
+    } catch {
+      // Ignore Web Audio errors
+    }
+  }
+
   public dispose(): void {
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     try {

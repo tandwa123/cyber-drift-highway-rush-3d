@@ -8,7 +8,8 @@ export type GamePhase =
   | 'PLAYING'
   | 'PAUSED'
   | 'CRASHED'
-  | 'STAGE_CLEAR';
+  | 'STAGE_CLEAR'
+  | 'BLITZ_COMPLETE';
 
 export interface InputState {
   steer: number;
@@ -32,6 +33,7 @@ export interface RunSnapshot {
   coinsRun: number;
   totalCoins: number;
   nearMisses: number;
+  takedownsRun: number;
   driftMetersRun: number;
   nitroUsesRun: number;
   bossDodgesRun: number;
@@ -50,6 +52,10 @@ export interface RunSnapshot {
   stageTargetDist: number;
   stageEarnedStars: number;
   stageRewardCr: number;
+  isBlitzMode: boolean;
+  blitzTimeRemaining: number;
+  blitzBestScore: number;
+  isNewBlitzBest: boolean;
   nextLockedCarName: string;
   nextLockedCarGapCr: number;
 }

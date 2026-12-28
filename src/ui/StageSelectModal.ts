@@ -3,12 +3,13 @@ import { STAGES, type StageDef } from '../config/stages';
 export interface StageSelectCallbacks {
   onSelectStage: (stageId: number) => void;
   onSelectEndless: () => void;
+  onSelectBlitz: () => void;
   onClose: () => void;
 }
 
 /**
  * Zero-blur Stage / Level selector showing Stages 1–5 mapped to the 5 cyber zones,
- * 3-star progress per stage, star goals, rewards, and Endless Highway entry.
+ * 3-star progress per stage, star goals, rewards, Blitz 60s, and Endless Highway entry.
  */
 export class StageSelectModal {
   private readonly root: HTMLDivElement;
@@ -38,6 +39,12 @@ export class StageSelectModal {
     const headerBtns = document.createElement('div');
     headerBtns.className = 'stage-header-actions';
 
+    const blitzBtn = document.createElement('button');
+    blitzBtn.type = 'button';
+    blitzBtn.className = 'btn-secondary stage-blitz-btn';
+    blitzBtn.textContent = '⚡ BLITZ 60s';
+    blitzBtn.addEventListener('click', () => this.callbacks.onSelectBlitz());
+
     const endlessBtn = document.createElement('button');
     endlessBtn.type = 'button';
     endlessBtn.className = 'btn-secondary stage-endless-btn';
@@ -51,7 +58,7 @@ export class StageSelectModal {
     closeBtn.setAttribute('aria-label', 'Close Stages');
     closeBtn.addEventListener('click', () => this.callbacks.onClose());
 
-    headerBtns.append(endlessBtn, closeBtn);
+    headerBtns.append(blitzBtn, endlessBtn, closeBtn);
     header.append(titleWrap, headerBtns);
 
     this.gridEl = document.createElement('div');
