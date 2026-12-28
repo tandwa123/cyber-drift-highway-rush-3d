@@ -1,4 +1,8 @@
-import type { SteeringMode } from '../config/constants';
+import {
+  SENSITIVITY_MULT,
+  type SteeringMode,
+  type SteeringSensitivity,
+} from '../config/constants';
 import type { InputState } from '../game/GameState';
 import { GyroControls } from './GyroControls';
 import { KeyboardControls } from './KeyboardControls';
@@ -11,7 +15,8 @@ export class InputManager {
   private readonly keyboard: KeyboardControls;
   private readonly touch: TouchControls;
   private readonly gyro: GyroControls;
-  private steeringMode: SteeringMode = 'two-thumb';
+  private steeringMode: SteeringMode = 'split-edge';
+  private sensitivity: SteeringSensitivity = 'normal';
   private gameplayActive = false;
   private readonly state: InputState = {
     steer: 0,
@@ -44,6 +49,14 @@ export class InputManager {
     return this.steeringMode;
   }
 
+  public setSensitivity(mode: SteeringSensitivity): void {
+    this.sensitivity = mode;
+  }
+
+  public getSensitivity(): SteeringSensitivity {
+    return this.sensitivity;
+  }
+
   public async requestGyroPermission(): Promise<boolean> {
     return this.gyro.requestPermissionIfNeeded();
   }
@@ -74,7 +87,8 @@ export class InputManager {
     const kb = this.keyboard.getInput();
     const tc = this.touch.getInput();
     const gyroSteer = this.steeringMode === 'gyro' ? this.gyro.getSteer() : 0;
-    const combinedSteer = kb.steer + tc.steer + gyroSteer;
+    const mult = SENSITIVITY_MULT[this.sensitivity];
+    const combinedSteer = (kb.steer + tc.steer + gyroSteer) * mult;
     this.state.steer = combinedSteer < -1 ? -1 : combinedSteer > 1 ? 1 : combinedSteer;
     this.state.drift = kb.drift || tc.drift;
     this.state.nitro = kb.nitro || tc.nitro;

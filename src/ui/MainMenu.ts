@@ -2,6 +2,8 @@ import type { MissionSlotState } from '../game/MissionManager';
 
 export interface MainMenuCallbacks {
   onStart: () => void;
+  onOpenStages: () => void;
+  onOpenDaily: () => void;
   onOpenGarage: () => void;
   onOpenSettings: () => void;
 }
@@ -23,13 +25,14 @@ export class MainMenu {
   private readonly selectedCarEl: HTMLSpanElement;
   private readonly highScoreEl: HTMLSpanElement;
   private readonly totalCoinsEl: HTMLSpanElement;
+  private readonly dailyDotEl: HTMLSpanElement;
   private readonly missionRows: MissionRowRefs[] = [];
 
   constructor(container: HTMLElement, callbacks: MainMenuCallbacks) {
     this.root = document.createElement('div');
     this.root.className = 'open-menu-overlay';
 
-    // Top showroom strip: Logo + active car on left, Stats + Garage/Settings on right
+    // Top showroom strip: Logo + active car on left, Stats + Daily/Stages/Garage/Settings on right
     const topBar = document.createElement('div');
     topBar.className = 'menu-top-bar';
 
@@ -45,7 +48,7 @@ export class MainMenu {
     subtitle.textContent = 'HIGHWAY RUSH 3D';
     this.selectedCarEl = document.createElement('span');
     this.selectedCarEl.className = 'menu-car-badge';
-    this.selectedCarEl.textContent = 'VIPER-01 PULSE';
+    this.selectedCarEl.textContent = 'VIPER PULSE';
     subRow.append(subtitle, this.selectedCarEl);
     brandCol.append(title, subRow);
 
@@ -72,6 +75,21 @@ export class MainMenu {
     this.totalCoinsEl.textContent = '0';
     coinsPill.append(coinsLabel, this.totalCoinsEl);
 
+    const dailyBtn = document.createElement('button');
+    dailyBtn.type = 'button';
+    dailyBtn.className = 'btn-secondary menu-nav-btn menu-daily-btn';
+    dailyBtn.textContent = 'DAILY';
+    this.dailyDotEl = document.createElement('span');
+    this.dailyDotEl.className = 'daily-dot hidden';
+    dailyBtn.appendChild(this.dailyDotEl);
+    dailyBtn.addEventListener('click', () => callbacks.onOpenDaily());
+
+    const stagesBtn = document.createElement('button');
+    stagesBtn.type = 'button';
+    stagesBtn.className = 'btn-secondary menu-nav-btn';
+    stagesBtn.textContent = 'STAGES';
+    stagesBtn.addEventListener('click', () => callbacks.onOpenStages());
+
     const garageBtn = document.createElement('button');
     garageBtn.type = 'button';
     garageBtn.className = 'btn-secondary menu-nav-btn';
@@ -81,10 +99,11 @@ export class MainMenu {
     const settingsBtn = document.createElement('button');
     settingsBtn.type = 'button';
     settingsBtn.className = 'btn-secondary menu-nav-btn';
-    settingsBtn.textContent = 'SETTINGS';
+    settingsBtn.textContent = '⚙';
+    settingsBtn.setAttribute('aria-label', 'Settings');
     settingsBtn.addEventListener('click', () => callbacks.onOpenSettings());
 
-    topRight.append(bestPill, coinsPill, garageBtn, settingsBtn);
+    topRight.append(bestPill, coinsPill, dailyBtn, stagesBtn, garageBtn, settingsBtn);
     topBar.append(brandCol, topRight);
 
     // Bottom strip: compact 3 missions on left + bold PLAY CTA on right (center stays 100% OPEN!)
@@ -104,15 +123,14 @@ export class MainMenu {
 
     const controlsHint = document.createElement('div');
     controlsHint.className = 'menu-controls-hint';
-    controlsHint.textContent =
-      '◀/▶ Slide • ⚡Nitro ↺Drift ■Brake  |  PC: A/D • Shift • Space • S';
+    controlsHint.textContent = '◀L / R▶ Edges • ⚡Nitro ↺Drift ■Brake  |  PC: A/D • Shift • Space • S';
 
     leftFooter.append(missionsList, controlsHint);
 
     const startBtn = document.createElement('button');
     startBtn.type = 'button';
     startBtn.className = 'btn-primary menu-play-cta';
-    startBtn.innerHTML = '<span class="cta-main">PLAY ▶</span><span class="cta-sub">START RACE</span>';
+    startBtn.innerHTML = '<span class="cta-main">PLAY ▶</span><span class="cta-sub">ENDLESS RUSH</span>';
     startBtn.addEventListener('click', () => callbacks.onStart());
 
     bottomBar.append(leftFooter, startBtn);
@@ -131,6 +149,10 @@ export class MainMenu {
 
   public setSelectedCar(carName: string): void {
     this.selectedCarEl.textContent = carName.toUpperCase();
+  }
+
+  public setDailyBadge(hasReward: boolean): void {
+    this.dailyDotEl.classList.toggle('hidden', !hasReward);
   }
 
   public setMissions(missions: readonly MissionSlotState[]): void {

@@ -10,6 +10,7 @@ import { ObjectPool } from '../engine/ObjectPool';
 import {
   createJumpRampMesh,
   createMagnetMesh,
+  createMegaTurboMesh,
   createNitroCellMesh,
   createShieldMesh,
   getCoinInstancedAssets,
@@ -36,6 +37,7 @@ export interface PickupUpdateResult {
   nitroCollected: number;
   magnetCollected: number;
   shieldCollected: number;
+  megaTurboCollected: number;
   rampHit: boolean;
 }
 
@@ -43,6 +45,7 @@ const COIN_LINE_INTERVAL = 54;
 const NITRO_CELL_INTERVAL = 155;
 const MAGNET_INTERVAL = 290;
 const SHIELD_INTERVAL = 340;
+const MEGA_TURBO_INTERVAL = 420;
 const RAMP_INTERVAL = 240;
 
 const PICKUP_HIT_PAD_X = 0.75;
@@ -59,12 +62,14 @@ export class PickupManager {
   private readonly _nitroPool: ObjectPool<PickupItem>;
   private readonly _magnetPool: ObjectPool<PickupItem>;
   private readonly _shieldPool: ObjectPool<PickupItem>;
+  private readonly _megaTurboPool: ObjectPool<PickupItem>;
   private readonly _rampPool: ObjectPool<PickupItem>;
 
   private _distSinceCoinLine = 0;
   private _distSinceNitro = 0;
   private _distSinceMagnet = 0;
   private _distSinceShield = 0;
+  private _distSinceMegaTurbo = 0;
   private _distSinceRamp = 0;
   private _animTime = 0;
 
@@ -73,6 +78,7 @@ export class PickupManager {
     nitroCollected: 0,
     magnetCollected: 0,
     shieldCollected: 0,
+    megaTurboCollected: 0,
     rampHit: false,
   };
 
@@ -137,6 +143,21 @@ export class PickupManager {
       POOL_SIZES.shields
     );
 
+    this._megaTurboPool = new ObjectPool<PickupItem>(
+      () => {
+        const mesh = createMegaTurboMesh();
+        mesh.visible = false;
+        scene.add(mesh);
+        return { mesh, x: 0, z: SPAWN_Z, phase: 0, triggered: false };
+      },
+      (item) => {
+        item.mesh.visible = false;
+        item.z = SPAWN_Z;
+        item.triggered = false;
+      },
+      POOL_SIZES.megaTurbos
+    );
+
     this._rampPool = new ObjectPool<PickupItem>(
       () => {
         const mesh = createJumpRampMesh();
@@ -170,11 +191,13 @@ export class PickupManager {
     this._nitroPool.releaseAll();
     this._magnetPool.releaseAll();
     this._shieldPool.releaseAll();
+    this._megaTurboPool.releaseAll();
     this._rampPool.releaseAll();
     this._distSinceCoinLine = 26;
     this._distSinceNitro = 70;
     this._distSinceMagnet = 140;
     this._distSinceShield = 60;
+    this._distSinceMegaTurbo = 120;
     this._distSinceRamp = 130;
     this._animTime = 0;
   }
@@ -196,6 +219,7 @@ export class PickupManager {
     let nitroCollected = 0;
     let magnetCollected = 0;
     let shieldCollected = 0;
+    let megaTurboCollected = 0;
     let rampHit = false;
 
     // Update InstancedMesh coins (zero allocations, 2 draw calls total)
@@ -248,7 +272,7 @@ export class PickupManager {
       this._coinCoreMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // Update active nitro cells, magnets, shields
+    // Update active nitro cells, magnets, shields, mega turbos
     nitroCollected = this.updatePowerupPool(
       this._nitroPool,
       dz,
@@ -279,6 +303,17 @@ export class PickupManager {
       0.16,
       playerX,
       playerHalfW + 0.15,
+      playerHalfL
+    );
+
+    megaTurboCollected = this.updatePowerupPool(
+      this._megaTurboPool,
+      dz,
+      clampedDt,
+      3.1,
+      0.18,
+      playerX,
+      playerHalfW + 0.2,
       playerHalfL
     );
 
@@ -329,6 +364,12 @@ export class PickupManager {
       this.spawnSingleInOpenLane(this._shieldPool, POOL_SIZES.shields, preferredLaneIndex, -28);
     }
 
+    this._distSinceMegaTurbo += dz;
+    if (this._distSinceMegaTurbo >= MEGA_TURBO_INTERVAL) {
+      this._distSinceMegaTurbo = 0;
+      this.spawnSingleInOpenLane(this._megaTurboPool, POOL_SIZES.megaTurbos, preferredLaneIndex, -36);
+    }
+
     this._distSinceRamp += dz;
     if (this._distSinceRamp >= RAMP_INTERVAL) {
       this._distSinceRamp = 0;
@@ -339,6 +380,7 @@ export class PickupManager {
     this._result.nitroCollected = nitroCollected;
     this._result.magnetCollected = magnetCollected;
     this._result.shieldCollected = shieldCollected;
+    this._result.megaTurboCollected = megaTurboCollected;
     this._result.rampHit = rampHit;
     return this._result;
   }

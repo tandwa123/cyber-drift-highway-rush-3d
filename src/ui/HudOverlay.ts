@@ -17,6 +17,8 @@ export class HudOverlay {
   private readonly nitroPctEl: HTMLSpanElement;
   private readonly magnetPillEl: HTMLDivElement;
   private readonly shieldPillEl: HTMLDivElement;
+  private readonly turboPillEl: HTMLDivElement;
+  private readonly countdownEl: HTMLDivElement;
   private readonly coinsEl: HTMLDivElement;
   private readonly speedPillEl: HTMLDivElement;
   private readonly speedEl: HTMLDivElement;
@@ -43,10 +45,11 @@ export class HudOverlay {
   private lastBraking = false;
   private lastCoins = -1;
   private lastFps = -1;
-  private lastDriftCombo = -1;
   private lastZoneName = '';
+  private lastDriftCombo = -1;
   private lastCameraMode: CameraMode | '' = '';
   private lastMagnetSecs = -1;
+  private lastTurboSecs = -1;
   private lastShieldActive = false;
 
   constructor(container: HTMLElement, onPause: () => void, onToggleCamera: () => void) {
@@ -91,7 +94,7 @@ export class HudOverlay {
 
     leftCluster.append(pauseBtn, this.camBtn, scorePill);
 
-    // Center: Zone indicator + Nitro meter + Power-up pills
+    // Center: Zone/Stage indicator + Nitro meter + Power-up pills
     const centerCluster = document.createElement('div');
     centerCluster.className = 'hud-center-cluster';
 
@@ -125,7 +128,11 @@ export class HudOverlay {
     this.shieldPillEl.className = 'hud-powerup-pill shield hidden';
     this.shieldPillEl.textContent = 'SHIELD ACTIVE';
 
-    powerupRow.append(this.magnetPillEl, this.shieldPillEl);
+    this.turboPillEl = document.createElement('div');
+    this.turboPillEl.className = 'hud-powerup-pill turbo hidden';
+    this.turboPillEl.textContent = 'MEGA TURBO 0s';
+
+    powerupRow.append(this.magnetPillEl, this.shieldPillEl, this.turboPillEl);
     centerCluster.append(this.zoneEl, this.nitroWrapEl, powerupRow);
 
     // Right: Coins + Speed + FPS
@@ -154,6 +161,11 @@ export class HudOverlay {
 
     topBar.append(leftCluster, centerCluster, rightCluster);
 
+    // Centered 3-2-1-GO! Countdown display
+    this.countdownEl = document.createElement('div');
+    this.countdownEl.className = 'countdown-overlay hidden';
+    this.countdownEl.textContent = '3';
+
     // Top-center Mission Complete Toast
     this.missionToastEl = document.createElement('div');
     this.missionToastEl.className = 'mission-toast';
@@ -178,7 +190,7 @@ export class HudOverlay {
     this.zoneBannerSubEl.textContent = 'CYAN METROPOLIS';
     this.zoneBannerEl.append(this.zoneBannerTagEl, this.zoneBannerTitleEl, this.zoneBannerSubEl);
 
-    // Callouts (Drift combo + Air Time + Close call popup)
+    // Callouts (Drift combo + Air Time + Near Miss popup)
     const callouts = document.createElement('div');
     callouts.className = 'hud-callouts';
 
@@ -192,11 +204,18 @@ export class HudOverlay {
 
     this.closeCallToastEl = document.createElement('div');
     this.closeCallToastEl.className = 'nearmiss-toast';
-    this.closeCallToastEl.textContent = 'CLOSE CALL! +50';
+    this.closeCallToastEl.textContent = 'NEAR MISS! +50';
 
     callouts.append(this.driftBadgeEl, this.airTimeToastEl, this.closeCallToastEl);
 
-    this.root.append(topBar, this.missionToastEl, this.bossAlertEl, this.zoneBannerEl, callouts);
+    this.root.append(
+      topBar,
+      this.countdownEl,
+      this.missionToastEl,
+      this.bossAlertEl,
+      this.zoneBannerEl,
+      callouts
+    );
     container.appendChild(this.root);
   }
 
@@ -209,6 +228,7 @@ export class HudOverlay {
       this.missionToastEl.classList.remove('show');
       this.zoneBannerEl.classList.remove('show');
       this.bossAlertEl.classList.add('hidden');
+      this.countdownEl.classList.add('hidden');
     }
   }
 
@@ -260,9 +280,13 @@ export class HudOverlay {
       this.fpsEl.textContent = `${fps} FPS`;
     }
 
-    if (snapshot.zoneName !== this.lastZoneName) {
-      this.lastZoneName = snapshot.zoneName;
-      this.zoneEl.textContent = snapshot.zoneName;
+    const zoneLabel =
+      snapshot.activeStageId && snapshot.stageTargetDist > 0
+        ? `STAGE ${snapshot.activeStageId}: ${dist.toLocaleString()} / ${snapshot.stageTargetDist.toLocaleString()}m`
+        : snapshot.zoneName;
+    if (zoneLabel !== this.lastZoneName) {
+      this.lastZoneName = zoneLabel;
+      this.zoneEl.textContent = zoneLabel;
     }
 
     if (snapshot.cameraMode !== this.lastCameraMode) {
@@ -279,6 +303,17 @@ export class HudOverlay {
         this.magnetPillEl.classList.remove('hidden');
       } else {
         this.magnetPillEl.classList.add('hidden');
+      }
+    }
+
+    const turboSecs = snapshot.megaTurboRemaining > 0 ? Math.ceil(snapshot.megaTurboRemaining) : 0;
+    if (turboSecs !== this.lastTurboSecs) {
+      this.lastTurboSecs = turboSecs;
+      if (turboSecs > 0) {
+        this.turboPillEl.textContent = `TURBO ${turboSecs}s`;
+        this.turboPillEl.classList.remove('hidden');
+      } else {
+        this.turboPillEl.classList.add('hidden');
       }
     }
 
@@ -299,11 +334,28 @@ export class HudOverlay {
     }
   }
 
-  public showCloseCallToast(combo: number, count = 1): void {
+  public showCountdown(text: string | null, isGo = false): void {
+    if (!text) {
+      this.countdownEl.classList.add('hidden');
+      return;
+    }
+    this.countdownEl.textContent = text;
+    this.countdownEl.classList.remove('hidden', 'go', 'pop');
+    void this.countdownEl.offsetWidth;
+    this.countdownEl.classList.add('pop');
+    if (isGo) {
+      this.countdownEl.classList.add('go');
+    }
+  }
+
+  public showCloseCallToast(combo: number, count = 1, bonusCr = 0): void {
     const safeCombo = Math.max(1, Math.floor(combo));
     const bonus = 50 * safeCombo * Math.max(1, count);
+    const crSuffix = bonusCr > 0 ? ` • +${bonusCr} CR` : '';
     this.closeCallToastEl.textContent =
-      safeCombo > 1 ? `CLOSE CALL! x${safeCombo} +${bonus}` : `CLOSE CALL! +${bonus}`;
+      safeCombo > 1
+        ? `NEAR MISS! x${safeCombo} +${bonus}${crSuffix}`
+        : `NEAR MISS! +${bonus}${crSuffix}`;
 
     this.closeCallToastEl.classList.remove('show', 'adrenaline');
     void this.closeCallToastEl.offsetWidth;

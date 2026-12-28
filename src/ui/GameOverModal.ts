@@ -17,6 +17,7 @@ export interface GameOverCallbacks {
 export class GameOverModal {
   private readonly root: HTMLDivElement;
   private readonly newBestEl: HTMLDivElement;
+  private readonly hookEl: HTMLDivElement;
   private readonly scoreEl: HTMLDivElement;
   private readonly distEl: HTMLDivElement;
   private readonly nearMissEl: HTMLDivElement;
@@ -40,6 +41,9 @@ export class GameOverModal {
     this.newBestEl.className = 'new-best-badge hidden';
     this.newBestEl.textContent = 'NEW BEST!';
 
+    this.hookEl = document.createElement('div');
+    this.hookEl.className = 'gameover-hook hidden';
+
     const statsGrid = document.createElement('div');
     statsGrid.className = 'stat-grid stat-grid-4';
 
@@ -49,10 +53,10 @@ export class GameOverModal {
     const distBox = this.createStatBox('DISTANCE', '');
     this.distEl = distBox.valueEl;
 
-    const missBox = this.createStatBox('CLOSE CALLS', 'magenta');
+    const missBox = this.createStatBox('NEAR MISS', 'magenta');
     this.nearMissEl = missBox.valueEl;
 
-    const coinsBox = this.createStatBox('COINS EARNED', 'gold');
+    const coinsBox = this.createStatBox('CR EARNED', 'gold');
     this.coinsEl = coinsBox.valueEl;
 
     statsGrid.append(scoreBox.box, distBox.box, missBox.box, coinsBox.box);
@@ -75,7 +79,7 @@ export class GameOverModal {
     this.doubleCoinsBtn = document.createElement('button');
     this.doubleCoinsBtn.type = 'button';
     this.doubleCoinsBtn.className = 'btn-double-coins';
-    this.doubleCoinsBtn.textContent = '2x COINS (WATCH AD)';
+    this.doubleCoinsBtn.textContent = '2x CR (WATCH AD)';
     this.doubleCoinsBtn.addEventListener('click', () => {
       callbacks.onDoubleCoins();
     });
@@ -89,7 +93,7 @@ export class GameOverModal {
     const restartBtn = document.createElement('button');
     restartBtn.type = 'button';
     restartBtn.className = 'btn-primary';
-    restartBtn.textContent = 'RESTART';
+    restartBtn.textContent = 'PLAY AGAIN';
     restartBtn.addEventListener('click', () => {
       callbacks.onRestart();
     });
@@ -106,6 +110,7 @@ export class GameOverModal {
     card.append(
       title,
       this.newBestEl,
+      this.hookEl,
       statsGrid,
       this.missionSummaryEl,
       adRow,
@@ -125,6 +130,32 @@ export class GameOverModal {
     this.nearMissEl.textContent = String(snapshot.nearMisses);
     this.coinsEl.textContent = `+${Math.floor(snapshot.coinsRun).toLocaleString()}`;
     this.newBestEl.classList.toggle('hidden', !snapshot.isNewBest);
+
+    // Smart post-crash hook
+    const hookParts: string[] = [];
+    if (snapshot.activeStageId && snapshot.stageTargetDist > 0) {
+      const rem = Math.max(1, Math.ceil(snapshot.stageTargetDist - snapshot.distanceMeters));
+      hookParts.push(`Only ${rem.toLocaleString()}m left to clear Stage ${snapshot.activeStageId}!`);
+    } else if (!snapshot.isNewBest && snapshot.highScore > snapshot.score) {
+      const scoreGap = Math.ceil(snapshot.highScore - snapshot.score);
+      if (scoreGap < 4000) {
+        hookParts.push(`Only ${scoreGap.toLocaleString()} pts from your best!`);
+      }
+    }
+    if (snapshot.nextLockedCarName && snapshot.nextLockedCarGapCr > 0) {
+      hookParts.push(
+        `Only ${snapshot.nextLockedCarGapCr.toLocaleString()} CR away from ${snapshot.nextLockedCarName}!`
+      );
+    } else if (snapshot.nextLockedCarName && snapshot.nextLockedCarGapCr === 0) {
+      hookParts.push(`You can unlock ${snapshot.nextLockedCarName} in the Garage!`);
+    }
+
+    if (hookParts.length > 0) {
+      this.hookEl.textContent = hookParts[0]!;
+      this.hookEl.classList.remove('hidden');
+    } else {
+      this.hookEl.classList.add('hidden');
+    }
 
     this.reviveBtn.classList.toggle('hidden', snapshot.reviveUsed);
     this.doubleCoinsBtn.classList.toggle(

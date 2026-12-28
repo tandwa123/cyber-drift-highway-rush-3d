@@ -1,18 +1,27 @@
-import type { CarStatKey } from '../config/cars';
-import type { QualityPreset, SteeringMode } from '../config/constants';
+import type { CarId, CarStatKey, PaintFinish, SpoilerStyle } from '../config/cars';
+import type { QualityPreset, SteeringMode, SteeringSensitivity } from '../config/constants';
 import type { MissionDef } from '../config/missions';
+import type { StageDef } from '../config/stages';
 import type { GamePhase, RunSnapshot } from '../game/GameState';
 import type { MissionSlotState } from '../game/MissionManager';
 import type { GameSettings } from '../services/StorageService';
 import { ControlTutorial } from './ControlTutorial';
+import { DailyRewardModal } from './DailyRewardModal';
 import { GameOverModal } from './GameOverModal';
 import { GarageScreen, type GarageViewState } from './GarageScreen';
 import { HudOverlay } from './HudOverlay';
 import { MainMenu } from './MainMenu';
 import { SettingsModal } from './SettingsModal';
+import { StageClearModal } from './StageClearModal';
+import { StageSelectModal } from './StageSelectModal';
 
 export interface UIManagerCallbacks {
   onStart: () => void;
+  onStartStage: (stageId: number) => void;
+  onNextStage: () => void;
+  onOpenStages: () => void;
+  onOpenDaily: () => void;
+  onClaimDaily: () => void;
   onOpenGarage: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -24,25 +33,33 @@ export interface UIManagerCallbacks {
   onMusicVolumeChange: (volume: number) => void;
   onSfxVolumeChange: (volume: number) => void;
   onSteeringModeChange: (mode: SteeringMode) => void;
+  onSensitivityChange: (sensitivity: SteeringSensitivity) => void;
   onHapticsChange: (enabled: boolean) => void;
   onToggleMute: () => boolean;
   onToggleCamera: () => void;
-  onGaragePrevCar: () => void;
-  onGarageNextCar: () => void;
+  onGarageSelectPreviewCar: (carId: CarId) => void;
   onGarageSelectOrUnlock: () => void;
   onGarageUpgradeStat: (stat: CarStatKey) => void;
   onGaragePaintChange: (hex: number) => void;
+  onGarageFinishChange: (finish: PaintFinish) => void;
+  onGarageSpoilerChange: (spoiler: SpoilerStyle) => void;
   onGarageUnderglowChange: (hex: number) => void;
+  onGarageNitroFlameChange: (hex: number) => void;
+  onGarageRimGlowChange: (hex: number) => void;
   onGarageRotateDrag: (deltaX: number) => void;
   onExitApp?: () => void;
 }
 
 /**
- * Coordinates MainMenu, GarageScreen, SettingsModal, HudOverlay,
- * ControlTutorial, Pause overlay, Exit Confirmation, and GameOverModal based on GamePhase.
+ * Coordinates MainMenu, StageSelectModal, StageClearModal, DailyRewardModal,
+ * GarageScreen, SettingsModal, HudOverlay, ControlTutorial, Pause overlay,
+ * Exit Confirmation, and GameOverModal based on GamePhase.
  */
 export class UIManager {
   private readonly mainMenu: MainMenu;
+  private readonly stageSelect: StageSelectModal;
+  private readonly stageClear: StageClearModal;
+  private readonly dailyModal: DailyRewardModal;
   private readonly garage: GarageScreen;
   private readonly settingsModal: SettingsModal;
   private readonly hud: HudOverlay;
@@ -52,22 +69,52 @@ export class UIManager {
   private readonly exitConfirmRoot: HTMLDivElement;
   private readonly muteBtn: HTMLButtonElement;
 
+  private openSettingsFromExternal: (() => void) | null = null;
+
   constructor(container: HTMLElement, callbacks: UIManagerCallbacks) {
     this.mainMenu = new MainMenu(container, {
       onStart: callbacks.onStart,
+      onOpenStages: callbacks.onOpenStages,
+      onOpenDaily: callbacks.onOpenDaily,
       onOpenGarage: callbacks.onOpenGarage,
       onOpenSettings: () => {
         this.openSettingsFromExternal?.();
       },
     });
 
+    this.stageSelect = new StageSelectModal(container, {
+      onSelectStage: (stageId) => {
+        this.stageSelect.hide();
+        callbacks.onStartStage(stageId);
+      },
+      onSelectEndless: () => {
+        this.stageSelect.hide();
+        callbacks.onStart();
+      },
+      onClose: () => this.stageSelect.hide(),
+    });
+
+    this.stageClear = new StageClearModal(container, {
+      onNextStage: callbacks.onNextStage,
+      onReplay: callbacks.onRestart,
+      onMainMenu: callbacks.onMainMenu,
+    });
+
+    this.dailyModal = new DailyRewardModal(container, {
+      onClaim: callbacks.onClaimDaily,
+      onClose: () => this.dailyModal.hide(),
+    });
+
     this.garage = new GarageScreen(container, {
-      onPrevCar: callbacks.onGaragePrevCar,
-      onNextCar: callbacks.onGarageNextCar,
+      onSelectPreviewCar: callbacks.onGarageSelectPreviewCar,
       onSelectOrUnlock: callbacks.onGarageSelectOrUnlock,
       onUpgradeStat: callbacks.onGarageUpgradeStat,
       onPaintChange: callbacks.onGaragePaintChange,
+      onFinishChange: callbacks.onGarageFinishChange,
+      onSpoilerChange: callbacks.onGarageSpoilerChange,
       onUnderglowChange: callbacks.onGarageUnderglowChange,
+      onNitroFlameChange: callbacks.onGarageNitroFlameChange,
+      onRimGlowChange: callbacks.onGarageRimGlowChange,
       onRotateDrag: callbacks.onGarageRotateDrag,
       onBack: callbacks.onMainMenu,
       onRace: callbacks.onStart,
@@ -77,6 +124,7 @@ export class UIManager {
       onMusicVolumeChange: callbacks.onMusicVolumeChange,
       onSfxVolumeChange: callbacks.onSfxVolumeChange,
       onSteeringModeChange: callbacks.onSteeringModeChange,
+      onSensitivityChange: callbacks.onSensitivityChange,
       onQualityChange: callbacks.onQualityChange,
       onHapticsChange: callbacks.onHapticsChange,
       onClose: () => {
@@ -116,17 +164,13 @@ export class UIManager {
     resumeBtn.type = 'button';
     resumeBtn.className = 'btn-primary';
     resumeBtn.textContent = 'RESUME';
-    resumeBtn.addEventListener('click', () => {
-      callbacks.onResume();
-    });
+    resumeBtn.addEventListener('click', () => callbacks.onResume());
 
     const restartBtn = document.createElement('button');
     restartBtn.type = 'button';
     restartBtn.className = 'btn-secondary';
     restartBtn.textContent = 'RESTART';
-    restartBtn.addEventListener('click', () => {
-      callbacks.onRestart();
-    });
+    restartBtn.addEventListener('click', () => callbacks.onRestart());
 
     this.muteBtn = document.createElement('button');
     this.muteBtn.type = 'button';
@@ -149,9 +193,7 @@ export class UIManager {
     menuBtn.type = 'button';
     menuBtn.className = 'btn-secondary';
     menuBtn.textContent = 'MAIN MENU';
-    menuBtn.addEventListener('click', () => {
-      callbacks.onMainMenu();
-    });
+    menuBtn.addEventListener('click', () => callbacks.onMainMenu());
 
     pauseActions.append(resumeBtn, restartBtn, this.muteBtn, settingsBtn, menuBtn);
     pauseCard.append(pauseTitle, pauseSub, pauseActions);
@@ -180,9 +222,7 @@ export class UIManager {
     stayBtn.type = 'button';
     stayBtn.className = 'btn-primary';
     stayBtn.textContent = 'STAY';
-    stayBtn.addEventListener('click', () => {
-      this.hideExitConfirm();
-    });
+    stayBtn.addEventListener('click', () => this.hideExitConfirm());
 
     const exitBtn = document.createElement('button');
     exitBtn.type = 'button';
@@ -199,8 +239,6 @@ export class UIManager {
     container.appendChild(this.exitConfirmRoot);
   }
 
-  private openSettingsFromExternal: (() => void) | null = null;
-
   public setSettingsOpener(opener: () => void): void {
     this.openSettingsFromExternal = opener;
   }
@@ -215,6 +253,44 @@ export class UIManager {
 
   public isSettingsVisible(): boolean {
     return this.settingsModal.isVisible();
+  }
+
+  public showStageSelect(unlockedStage: number, stageStars: Record<number, number>): void {
+    this.stageSelect.show(unlockedStage, stageStars);
+  }
+
+  public hideStageSelect(): void {
+    this.stageSelect.hide();
+  }
+
+  public isStageSelectVisible(): boolean {
+    return this.stageSelect.isVisible();
+  }
+
+  public showStageClear(
+    stage: StageDef,
+    earnedStars: number,
+    goalMet: readonly [boolean, boolean, boolean],
+    rewardCr: number,
+    hasNextStage: boolean
+  ): void {
+    this.stageClear.show(stage, earnedStars, goalMet, rewardCr, hasNextStage);
+  }
+
+  public hideStageClear(): void {
+    this.stageClear.hide();
+  }
+
+  public showDailyRewards(streakDay: number, canClaimToday: boolean): void {
+    this.dailyModal.show(streakDay, canClaimToday);
+  }
+
+  public hideDailyRewards(): void {
+    this.dailyModal.hide();
+  }
+
+  public isDailyRewardsVisible(): boolean {
+    return this.dailyModal.isVisible();
   }
 
   public showExitConfirm(): void {
@@ -237,6 +313,10 @@ export class UIManager {
     this.tutorial.hide(false);
   }
 
+  public showCountdown(text: string | null, isGo = false): void {
+    this.hud.showCountdown(text, isGo);
+  }
+
   public setPhase(
     phase: GamePhase,
     snapshot?: RunSnapshot,
@@ -245,15 +325,25 @@ export class UIManager {
   ): void {
     this.mainMenu.setVisible(phase === 'MENU');
     this.garage.setVisible(phase === 'GARAGE');
-    this.hud.setVisible(phase === 'PLAYING' || phase === 'PAUSED');
+    this.hud.setVisible(phase === 'COUNTDOWN' || phase === 'PLAYING' || phase === 'PAUSED');
     this.pauseRoot.classList.toggle('hidden', phase !== 'PAUSED');
 
     if (phase !== 'PLAYING') {
       this.tutorial.hide(false);
     }
 
+    if (phase !== 'COUNTDOWN') {
+      this.hud.showCountdown(null);
+    }
+
     if (phase !== 'MENU') {
       this.hideExitConfirm();
+      this.hideStageSelect();
+      this.hideDailyRewards();
+    }
+
+    if (phase !== 'STAGE_CLEAR') {
+      this.hideStageClear();
     }
 
     if (phase !== 'MENU' && phase !== 'PAUSED') {
@@ -271,11 +361,13 @@ export class UIManager {
     highScore: number,
     totalCoins: number,
     carName: string,
-    missions: readonly MissionSlotState[]
+    missions: readonly MissionSlotState[],
+    hasDailyReward = false
   ): void {
     this.mainMenu.setStats(highScore, totalCoins);
     this.mainMenu.setSelectedCar(carName);
     this.mainMenu.setMissions(missions);
+    this.mainMenu.setDailyBadge(hasDailyReward);
   }
 
   public updateGarage(state: GarageViewState): void {
@@ -290,8 +382,8 @@ export class UIManager {
     this.hud.update(snapshot);
   }
 
-  public showCloseCallToast(combo: number, count = 1): void {
-    this.hud.showCloseCallToast(combo, count);
+  public showCloseCallToast(combo: number, count = 1, bonusCr = 0): void {
+    this.hud.showCloseCallToast(combo, count, bonusCr);
   }
 
   public showAirTimeToast(points = 150): void {
@@ -316,6 +408,9 @@ export class UIManager {
 
   public dispose(): void {
     this.mainMenu.dispose();
+    this.stageSelect.dispose();
+    this.stageClear.dispose();
+    this.dailyModal.dispose();
     this.garage.dispose();
     this.settingsModal.dispose();
     this.hud.dispose();

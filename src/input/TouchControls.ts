@@ -52,7 +52,7 @@ export class TouchControls {
   private swipeOriginY = 0;
   private swipeSteer = 0;
 
-  private steeringMode: SteeringMode = 'two-thumb';
+  private steeringMode: SteeringMode = 'split-edge';
   private readonly snapshot: TouchInputSnapshot = {
     steer: 0,
     drift: false,
@@ -63,7 +63,7 @@ export class TouchControls {
 
   constructor(container: HTMLElement) {
     this.root = document.createElement('div');
-    this.root.className = 'touch-controls hidden mode-two-thumb';
+    this.root.className = 'touch-controls hidden mode-split-edge';
     this.root.setAttribute('aria-label', 'Touch Controls');
 
     // ---------------------------------------------------------

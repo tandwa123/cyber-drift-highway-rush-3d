@@ -76,21 +76,22 @@ export class HighwayManager {
     this.reset();
   }
 
-  reset(): void {
+  reset(startDistanceMeters = 0): void {
     this._elapsed = 0;
     for (let i = 0; i < this._chunks.length; i++) {
       const chunk = this._chunks[i]!;
       const z = -i * CHUNK_LENGTH;
       chunk.group.position.z = z;
-      this.applyChunkPropsForDistance(chunk, Math.max(0, -z));
+      this.applyChunkPropsForDistance(chunk, startDistanceMeters + Math.max(0, -z));
     }
 
     if (this._waterTex) {
       this._waterTex.offset.set(0, 0);
     }
 
-    this._lastZoneId = ZONES[0]!.id;
-    this.applyPalette(0);
+    const startZone = getZoneAtDistance(startDistanceMeters).current;
+    this._lastZoneId = startZone.id;
+    this.applyPalette(startDistanceMeters);
   }
 
   update(dt: number, speed: number, totalDistanceMeters: number): HighwayUpdateResult {

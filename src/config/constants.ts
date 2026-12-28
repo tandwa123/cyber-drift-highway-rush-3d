@@ -11,7 +11,14 @@ export const DESPAWN_Z = 28;
 
 export type QualityPreset = 'low' | 'medium' | 'high';
 export type CameraMode = 'chase' | 'hood';
-export type SteeringMode = 'two-thumb' | 'swipe' | 'split-edge' | 'gyro';
+export type SteeringMode = 'split-edge' | 'two-thumb' | 'swipe' | 'gyro';
+export type SteeringSensitivity = 'slow' | 'normal' | 'fast';
+
+export const SENSITIVITY_MULT: Record<SteeringSensitivity, number> = {
+  slow: 0.78,
+  normal: 1.0,
+  fast: 1.28,
+};
 
 export const QUALITY_DPR: Record<QualityPreset, number> = {
   low: 1.0,
@@ -25,14 +32,16 @@ export const PHYSICS = {
   minBrakeSpeed: 18,
   brakeDecel: 52,
   nitroMultiplier: 1.4,
+  megaTurboMultiplier: 1.65,
+  megaTurboDuration: 4.5,
   acceleration: 16,
-  steerSpeed: 22,
-  lateralDamping: 14,
-  driftSteerBoost: 1.25,
+  steerSpeed: 23,
+  lateralDamping: 14.5,
+  driftSteerBoost: 1.28,
   driftChargeRate: 28,
-  nitroDrainRate: 25,
-  nitroMinThreshold: 20,
-  nearMissPadX: 1.2,
+  nitroDrainRate: 24,
+  nitroMinThreshold: 18,
+  nearMissPadX: 1.25,
   nearMissPadZ: 3.5,
 } as const;
 
@@ -42,6 +51,7 @@ export const POOL_SIZES = {
   nitroCells: 8,
   magnets: 4,
   shields: 4,
+  megaTurbos: 3,
   ramps: 4,
   skidMarks: 90,
   tireSmoke: 48,

@@ -52,6 +52,28 @@ export class CameraRig {
     this._camera.updateProjectionMatrix();
   }
 
+  /**
+   * Smooth cinematic sweep from front-quarter showroom angle to chase view during 3-2-1-GO countdown.
+   */
+  updateCountdown(progress01: number, playerX: number): void {
+    const t = Math.max(0, Math.min(1, progress01));
+    const ease = t * t * (3 - 2 * t);
+    const angle = (1 - ease) * Math.PI * 0.62;
+    const radius = 6.2 + ease * 1.4;
+    const camX = playerX * 0.68 + Math.sin(angle) * radius * (1 - ease * 0.65);
+    const camZ = 1.6 + Math.cos(angle) * radius * (1 - ease * 0.35) + ease * 2.1;
+    const targetCamX = camX * (1 - ease) + playerX * 0.68 * ease;
+    const targetCamZ = camZ * (1 - ease) + 7.6 * ease;
+    const camY = (2.35 + Math.sin(t * Math.PI) * 0.6) * (1 - ease) + 3.45 * ease;
+    const lookZ = -2 * (1 - ease) + -24 * ease;
+
+    this._camera.fov = CHASE_BASE_FOV + 4 * (1 - ease);
+    this._camera.updateProjectionMatrix();
+    this._camera.position.set(targetCamX, camY, targetCamZ);
+    this._camera.lookAt(playerX * (1 - ease * 0.32), 1.05 + 0.1 * ease, lookZ);
+    this._camera.rotation.z = 0;
+  }
+
   update(
     dt: number,
     playerX: number,
@@ -59,7 +81,8 @@ export class CameraRig {
     driftAngle: number,
     isNitro: boolean,
     crashShake: number,
-    playerY = 0
+    playerY = 0,
+    isMegaTurbo = false
   ): void {
     const clampedDt = dt > 0 ? dt : 0;
     const clampedSpeed = Math.max(0, Math.min(1.5, speedRatio));
@@ -68,10 +91,12 @@ export class CameraRig {
     const yAlpha = 1 - Math.exp(-12 * clampedDt);
     this._currentY += (targetY - this._currentY) * yAlpha;
     const airFovKick = isAirborne ? Math.min(5, playerY * 2.5) : 0;
+    const turboFovKick = isMegaTurbo ? 6.5 : 0;
 
     // Subtle road/engine vibration at high speeds
     this._speedVibTimer += clampedDt;
-    const vibStrength = clampedSpeed > 0.55 ? (clampedSpeed - 0.55) * 0.028 : 0;
+    const vibStrength =
+      (clampedSpeed > 0.55 ? (clampedSpeed - 0.55) * 0.028 : 0) + (isMegaTurbo ? 0.026 : 0);
     const vibX = Math.sin(this._speedVibTimer * 39) * vibStrength;
     const vibY = Math.cos(this._speedVibTimer * 51) * vibStrength * 0.7;
 
@@ -96,7 +121,8 @@ export class CameraRig {
         (isNitro
           ? HOOD_NITRO_FOV
           : HOOD_BASE_FOV + Math.min(1, clampedSpeed) * (HOOD_MAX_NORMAL_FOV - HOOD_BASE_FOV)) +
-        airFovKick;
+        airFovKick +
+        turboFovKick;
       const fovAlpha = 1 - Math.exp(-7 * clampedDt);
       this._currentFov += (targetFov - this._currentFov) * fovAlpha;
       if (Math.abs(this._camera.fov - this._currentFov) > 0.01) {
@@ -131,7 +157,8 @@ export class CameraRig {
       (isNitro
         ? CHASE_NITRO_FOV
         : CHASE_BASE_FOV + Math.min(1, clampedSpeed) * (CHASE_MAX_NORMAL_FOV - CHASE_BASE_FOV)) +
-      airFovKick;
+      airFovKick +
+      turboFovKick;
     const fovAlpha = 1 - Math.exp(-6.5 * clampedDt);
     this._currentFov += (targetFov - this._currentFov) * fovAlpha;
     if (Math.abs(this._camera.fov - this._currentFov) > 0.01) {

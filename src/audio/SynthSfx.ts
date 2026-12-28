@@ -130,26 +130,28 @@ export class SynthSfx {
     }
   }
 
-  public playNearMiss(): void {
+  public playNearMiss(combo = 1): void {
     try {
       const ctx = this.ensureReadyContext();
       if (!ctx || !this.masterGain) return;
 
+      const safeCombo = Math.max(1, Math.min(6, combo));
+      const pitch = 1 + (safeCombo - 1) * 0.14;
       const now = ctx.currentTime;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(660, now);
-      osc.frequency.exponentialRampToValueAtTime(1320, now + 0.12);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(580 * pitch, now);
+      osc.frequency.exponentialRampToValueAtTime(1180 * pitch, now + 0.13);
 
       gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.15, now + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      gain.gain.linearRampToValueAtTime(0.16, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
 
       osc.connect(gain);
       gain.connect(this.masterGain);
       osc.start(now);
-      osc.stop(now + 0.25);
+      osc.stop(now + 0.26);
     } catch {
       // Ignore Web Audio errors
     }
@@ -473,6 +475,93 @@ export class SynthSfx {
         nGain.connect(this.masterGain);
         noise.start(now);
         noise.stop(now + 0.29);
+      }
+    } catch {
+      // Ignore Web Audio errors
+    }
+  }
+
+  /**
+   * Crisp race-start countdown beep (bright chord on GO!).
+   */
+  public playCountdown(isGo: boolean): void {
+    try {
+      const ctx = this.ensureReadyContext();
+      if (!ctx || !this.masterGain) return;
+
+      const now = ctx.currentTime;
+      const freqs = isGo ? [523.25, 659.25, 1046.5] : [440];
+      const dur = isGo ? 0.34 : 0.16;
+      for (let i = 0; i < freqs.length; i++) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = isGo ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(freqs[i]!, now);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(isGo ? 0.14 : 0.16, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(now);
+        osc.stop(now + dur + 0.02);
+      }
+    } catch {
+      // Ignore Web Audio errors
+    }
+  }
+
+  /**
+   * Celebratory synthwave arpeggio when clearing a Stage.
+   */
+  public playStageClear(): void {
+    try {
+      const ctx = this.ensureReadyContext();
+      if (!ctx || !this.masterGain) return;
+
+      const now = ctx.currentTime;
+      const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+      for (let i = 0; i < notes.length; i++) {
+        const t = now + i * 0.075;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(notes[i]!, t);
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(0.15, t + 0.018);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(t);
+        osc.stop(t + 0.36);
+      }
+    } catch {
+      // Ignore Web Audio errors
+    }
+  }
+
+  /**
+   * Explosive hyper-boost activation chord for Mega Turbo pickup.
+   */
+  public playMegaTurbo(): void {
+    try {
+      const ctx = this.ensureReadyContext();
+      if (!ctx || !this.masterGain) return;
+
+      const now = ctx.currentTime;
+      const freqs = [220, 440, 880];
+      for (let i = 0; i < freqs.length; i++) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freqs[i]!, now);
+        osc.frequency.exponentialRampToValueAtTime(freqs[i]! * 2.1, now + 0.36);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.09, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(now);
+        osc.stop(now + 0.44);
       }
     } catch {
       // Ignore Web Audio errors

@@ -44,6 +44,7 @@ export interface TrafficUpdateResult {
   nearMissCount: number;
   closeCallCombo: number;
   hornTriggered: boolean;
+  knockedOutCount: number;
 }
 
 const LANE_COUNT = LANE_CENTERS.length;
@@ -97,6 +98,7 @@ export class TrafficManager {
     nearMissCount: 0,
     closeCallCombo: 0,
     hornTriggered: false,
+    knockedOutCount: 0,
   };
 
   constructor(scene: THREE.Scene) {
@@ -200,6 +202,7 @@ export class TrafficManager {
     let crashed = false;
     let nearMissCount = 0;
     let hornTriggered = false;
+    let knockedOutCount = 0;
 
     for (let l = 0; l < LANE_COUNT; l++) {
       this._laneMinZ[l] = DESPAWN_Z;
@@ -239,8 +242,13 @@ export class TrafficManager {
       const hitX = dx < v.halfW + playerHalfW - 0.14;
       const hitZ = dz < v.halfL + playerHalfL - 0.18;
 
-      if (!invulnerable && hitX && hitZ) {
-        crashed = true;
+      if (hitX && hitZ) {
+        if (!invulnerable) {
+          crashed = true;
+        } else {
+          knockedOutCount += 1;
+          this._pool.release(v);
+        }
         continue;
       }
 
@@ -296,6 +304,7 @@ export class TrafficManager {
     this._result.nearMissCount = nearMissCount;
     this._result.closeCallCombo = this._closeCallCombo;
     this._result.hornTriggered = hornTriggered;
+    this._result.knockedOutCount = knockedOutCount;
     return this._result;
   }
 

@@ -1,32 +1,42 @@
 import {
   CARS,
+  FINISH_OPTIONS,
   MAX_UPGRADE_LEVEL,
+  NITRO_FLAME_SWATCHES,
   PAINT_SWATCHES,
+  RIM_GLOW_SWATCHES,
+  SPOILER_OPTIONS,
   UNDERGLOW_SWATCHES,
   getEffectiveCarStats,
   getUpgradeCost,
+  type CarCustomization,
   type CarId,
   type CarStatKey,
   type CarUpgrades,
+  type PaintFinish,
+  type SpoilerStyle,
 } from '../config/cars';
 
 export interface GarageViewState {
   previewCarId: CarId;
   equippedCarId: CarId;
   unlockedCars: readonly CarId[];
+  unlockedStage: number;
   totalCoins: number;
   upgrades: CarUpgrades;
-  paintHex: number;
-  underglowHex: number;
+  customization: CarCustomization;
 }
 
 export interface GarageScreenCallbacks {
-  onPrevCar: () => void;
-  onNextCar: () => void;
+  onSelectPreviewCar: (carId: CarId) => void;
   onSelectOrUnlock: () => void;
   onUpgradeStat: (stat: CarStatKey) => void;
   onPaintChange: (hex: number) => void;
+  onFinishChange: (finish: PaintFinish) => void;
+  onSpoilerChange: (spoiler: SpoilerStyle) => void;
   onUnderglowChange: (hex: number) => void;
+  onNitroFlameChange: (hex: number) => void;
+  onRimGlowChange: (hex: number) => void;
   onRotateDrag: (deltaX: number) => void;
   onBack: () => void;
   onRace: () => void;
@@ -43,8 +53,11 @@ function toCssHex(hex: number): string {
 }
 
 /**
- * Interactive 3D showroom overlay (reuses main GameEngine canvas) with
- * drag-to-rotate viewport, 6-car selector, stat upgrades, and paint/underglow swatches.
+ * Interactive zero-blur 3D showroom & Custom Car Builder supporting:
+ * - 5 distinct procedural car silhouettes with SVG preview cards (locked cars freely rotatable!)
+ * - Upgrades: SPEED / DRIFT / SHIELD
+ * - Customizer: Paint color, Finish (Matte/Metal/Neon), Spoiler (None/Sport/GT Wing),
+ *   Underglow, Nitro Flame, and Glowing Wheel Rims.
  */
 export class GarageScreen {
   private readonly root: HTMLDivElement;
@@ -53,9 +66,15 @@ export class GarageScreen {
   private readonly carArchetypeEl: HTMLDivElement;
   private readonly carBadgeEl: HTMLSpanElement;
   private readonly actionBtn: HTMLButtonElement;
+  private readonly carCards = new Map<CarId, HTMLButtonElement>();
   private readonly statRows: Record<CarStatKey, StatRowRefs>;
+  private readonly rowElements = new Map<CarStatKey, HTMLDivElement>();
   private readonly paintBtns = new Map<number, HTMLButtonElement>();
+  private readonly finishBtns = new Map<PaintFinish, HTMLButtonElement>();
+  private readonly spoilerBtns = new Map<SpoilerStyle, HTMLButtonElement>();
   private readonly glowBtns = new Map<number, HTMLButtonElement>();
+  private readonly flameBtns = new Map<number, HTMLButtonElement>();
+  private readonly rimBtns = new Map<number, HTMLButtonElement>();
 
   private dragPointerId: number | null = null;
   private lastDragX = 0;
@@ -64,7 +83,7 @@ export class GarageScreen {
     this.root = document.createElement('div');
     this.root.className = 'garage-overlay hidden';
 
-    // Top bar spanning across the screen
+    // Top bar
     const topBar = document.createElement('div');
     topBar.className = 'garage-top-bar';
 
@@ -93,15 +112,18 @@ export class GarageScreen {
     rightTop.append(this.coinsEl, raceBtn);
     topBar.append(backBtn, heading, rightTop);
 
-    // Body split: left drag-to-rotate 3D stage, right customization panel
+    // Body split: left drag-to-rotate 3D stage + 5-car selector strip, right customizer panel
     const body = document.createElement('div');
     body.className = 'garage-body';
+
+    const stageCol = document.createElement('div');
+    stageCol.className = 'garage-stage-col';
 
     const stage = document.createElement('div');
     stage.className = 'garage-stage';
     const dragHint = document.createElement('div');
     dragHint.className = 'garage-drag-hint';
-    dragHint.textContent = '◀ DRAG TO ROTATE CAR ▶';
+    dragHint.textContent = '◀ DRAG TO ROTATE 3D CAR ▶';
     stage.appendChild(dragHint);
 
     stage.addEventListener('pointerdown', (e: PointerEvent) => {
@@ -127,111 +149,123 @@ export class GarageScreen {
     stage.addEventListener('pointerup', endDrag);
     stage.addEventListener('pointercancel', endDrag);
 
-    // Right panel
+    // 5-Car Silhouette Selection Strip (anchored cleanly at bottom of 3D stage)
+    const carStrip = document.createElement('div');
+    carStrip.className = 'garage-car-strip';
+    for (let i = 0; i < CARS.length; i++) {
+      const car = CARS[i]!;
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'garage-car-card';
+      card.innerHTML = `<div class="car-card-svg">${car.silhouetteSvg}</div><div class="car-card-name">${car.name.split(' ')[0]!.toUpperCase()}</div><div class="car-card-status"></div>`;
+      card.addEventListener('click', () => callbacks.onSelectPreviewCar(car.id));
+      this.carCards.set(car.id, card);
+      carStrip.appendChild(card);
+    }
+
+    stageCol.append(stage, carStrip);
+
+    // Right Customizer Panel (scrollable cleanly inside fixed landscape viewport)
     const panel = document.createElement('div');
     panel.className = 'cyber-card garage-panel';
 
-    // Car selector row
-    const selector = document.createElement('div');
-    selector.className = 'garage-car-selector';
-
-    const prevBtn = document.createElement('button');
-    prevBtn.type = 'button';
-    prevBtn.className = 'pill-btn garage-arrow-btn';
-    prevBtn.textContent = '◀';
-    prevBtn.setAttribute('aria-label', 'Previous Car');
-    prevBtn.addEventListener('click', () => callbacks.onPrevCar());
-
-    const carMeta = document.createElement('div');
-    carMeta.className = 'garage-car-meta';
+    const carHeader = document.createElement('div');
+    carHeader.className = 'garage-car-header';
+    const meta = document.createElement('div');
+    meta.className = 'garage-car-meta';
     this.carNameEl = document.createElement('div');
     this.carNameEl.className = 'garage-car-name';
     this.carArchetypeEl = document.createElement('div');
     this.carArchetypeEl.className = 'garage-car-archetype';
+    meta.append(this.carNameEl, this.carArchetypeEl);
     this.carBadgeEl = document.createElement('span');
     this.carBadgeEl.className = 'garage-car-badge';
-    carMeta.append(this.carNameEl, this.carArchetypeEl, this.carBadgeEl);
+    carHeader.append(meta, this.carBadgeEl);
 
-    const nextBtn = document.createElement('button');
-    nextBtn.type = 'button';
-    nextBtn.className = 'pill-btn garage-arrow-btn';
-    nextBtn.textContent = '▶';
-    nextBtn.setAttribute('aria-label', 'Next Car');
-    nextBtn.addEventListener('click', () => callbacks.onNextCar());
+    const scrollBody = document.createElement('div');
+    scrollBody.className = 'garage-panel-scroll';
 
-    selector.append(prevBtn, carMeta, nextBtn);
-
-    // Upgrade stats
+    // Upgrade stats (SPEED / DRIFT / SHIELD)
     const statsWrap = document.createElement('div');
     statsWrap.className = 'garage-stats';
     this.statRows = {
-      speed: this.createStatRow('TOP SPEED', () => callbacks.onUpgradeStat('speed')),
-      handling: this.createStatRow('HANDLING', () => callbacks.onUpgradeStat('handling')),
-      nitro: this.createStatRow('NITRO POWER', () => callbacks.onUpgradeStat('nitro')),
+      speed: this.createStatRow('speed', 'SPEED', () => callbacks.onUpgradeStat('speed')),
+      drift: this.createStatRow('drift', 'DRIFT', () => callbacks.onUpgradeStat('drift')),
+      shield: this.createStatRow('shield', 'SHIELD', () => callbacks.onUpgradeStat('shield')),
     };
     statsWrap.append(
-      this.getStatRowElement('speed'),
-      this.getStatRowElement('handling'),
-      this.getStatRowElement('nitro')
+      this.rowElements.get('speed')!,
+      this.rowElements.get('drift')!,
+      this.rowElements.get('shield')!
     );
 
     // Paint swatches
-    const paintSection = document.createElement('div');
-    paintSection.className = 'garage-swatches-section';
-    const paintLabel = document.createElement('div');
-    paintLabel.className = 'garage-section-label';
-    paintLabel.textContent = 'METALLIC PAINT';
-    const paintRow = document.createElement('div');
-    paintRow.className = 'swatch-row';
+    const paintSection = this.createSwatchSection('PAINT COLOR', PAINT_SWATCHES, false, (hex) =>
+      callbacks.onPaintChange(hex),
+      this.paintBtns
+    );
 
-    for (const swatch of PAINT_SWATCHES) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'swatch-btn';
-      btn.title = swatch.name;
-      btn.setAttribute('aria-label', `Paint ${swatch.name}`);
-      btn.style.backgroundColor = toCssHex(swatch.hex);
-      btn.addEventListener('click', () => callbacks.onPaintChange(swatch.hex));
-      this.paintBtns.set(swatch.hex, btn);
-      paintRow.appendChild(btn);
-    }
-    paintSection.append(paintLabel, paintRow);
+    // Finish selector
+    const finishSection = this.createPillSection(
+      'PAINT FINISH',
+      FINISH_OPTIONS,
+      (id) => callbacks.onFinishChange(id),
+      this.finishBtns
+    );
+
+    // Spoiler selector
+    const spoilerSection = this.createPillSection(
+      'SPOILER STYLE',
+      SPOILER_OPTIONS,
+      (id) => callbacks.onSpoilerChange(id),
+      this.spoilerBtns
+    );
 
     // Underglow swatches
-    const glowSection = document.createElement('div');
-    glowSection.className = 'garage-swatches-section';
-    const glowLabel = document.createElement('div');
-    glowLabel.className = 'garage-section-label';
-    glowLabel.textContent = 'NEON UNDERGLOW';
-    const glowRow = document.createElement('div');
-    glowRow.className = 'swatch-row';
+    const glowSection = this.createSwatchSection(
+      'UNDERGLOW',
+      UNDERGLOW_SWATCHES,
+      true,
+      (hex) => callbacks.onUnderglowChange(hex),
+      this.glowBtns
+    );
 
-    for (const swatch of UNDERGLOW_SWATCHES) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = swatch.hex === 0 ? 'swatch-btn swatch-off' : 'swatch-btn';
-      btn.title = swatch.name;
-      btn.setAttribute('aria-label', `Underglow ${swatch.name}`);
-      if (swatch.hex !== 0) {
-        btn.style.backgroundColor = toCssHex(swatch.hex);
-        btn.style.boxShadow = `0 0 10px ${toCssHex(swatch.hex)}`;
-      } else {
-        btn.textContent = '×';
-      }
-      btn.addEventListener('click', () => callbacks.onUnderglowChange(swatch.hex));
-      this.glowBtns.set(swatch.hex, btn);
-      glowRow.appendChild(btn);
-    }
-    glowSection.append(glowLabel, glowRow);
+    // Nitro Flame swatches
+    const flameSection = this.createSwatchSection(
+      'NITRO FLAME',
+      NITRO_FLAME_SWATCHES,
+      true,
+      (hex) => callbacks.onNitroFlameChange(hex),
+      this.flameBtns
+    );
 
-    // Select / Unlock CTA
+    // Wheel Rim Glow swatches
+    const rimSection = this.createSwatchSection(
+      'GLOWING RIMS',
+      RIM_GLOW_SWATCHES,
+      true,
+      (hex) => callbacks.onRimGlowChange(hex),
+      this.rimBtns
+    );
+
+    scrollBody.append(
+      statsWrap,
+      paintSection,
+      finishSection,
+      spoilerSection,
+      glowSection,
+      flameSection,
+      rimSection
+    );
+
+    // Sticky CTA at bottom of panel
     this.actionBtn = document.createElement('button');
     this.actionBtn.type = 'button';
     this.actionBtn.className = 'btn-primary garage-select-btn';
     this.actionBtn.addEventListener('click', () => callbacks.onSelectOrUnlock());
 
-    panel.append(selector, statsWrap, paintSection, glowSection, this.actionBtn);
-    body.append(stage, panel);
+    panel.append(carHeader, scrollBody, this.actionBtn);
+    body.append(stageCol, panel);
     this.root.append(topBar, body);
     container.appendChild(this.root);
   }
@@ -247,6 +281,7 @@ export class GarageScreen {
     const car = CARS.find((c) => c.id === state.previewCarId) ?? CARS[0]!;
     const isUnlocked = state.unlockedCars.includes(car.id);
     const isEquipped = state.equippedCarId === car.id;
+    const stageMet = !car.unlockStageId || state.unlockedStage >= car.unlockStageId;
 
     this.coinsEl.textContent = `${Math.floor(state.totalCoins).toLocaleString()} CR`;
     this.carNameEl.textContent = car.name;
@@ -258,22 +293,65 @@ export class GarageScreen {
     } else if (isUnlocked) {
       this.carBadgeEl.textContent = 'OWNED';
       this.carBadgeEl.className = 'garage-car-badge owned';
+    } else if (!stageMet && car.unlockStageId) {
+      this.carBadgeEl.textContent = `STAGE ${car.unlockStageId}`;
+      this.carBadgeEl.className = 'garage-car-badge locked';
     } else {
       this.carBadgeEl.textContent = `${car.price.toLocaleString()} CR`;
       this.carBadgeEl.className = 'garage-car-badge locked';
     }
 
+    // Update 5-car selector cards
+    for (let i = 0; i < CARS.length; i++) {
+      const c = CARS[i]!;
+      const card = this.carCards.get(c.id)!;
+      const owned = state.unlockedCars.includes(c.id);
+      const active = c.id === state.previewCarId;
+      const equipped = c.id === state.equippedCarId;
+      card.classList.toggle('active', active);
+      card.classList.toggle('locked', !owned);
+      card.classList.toggle('equipped', equipped);
+      const statusEl = card.querySelector('.car-card-status') as HTMLDivElement;
+      if (equipped) {
+        statusEl.textContent = 'EQUIP';
+      } else if (owned) {
+        statusEl.textContent = 'OWNED';
+      } else if (c.unlockStageId && state.unlockedStage < c.unlockStageId) {
+        statusEl.textContent = `STG ${c.unlockStageId}`;
+      } else {
+        statusEl.textContent = `${(c.price / 1000).toFixed(c.price % 1000 === 0 ? 0 : 1)}K CR`;
+      }
+    }
+
     const effective = getEffectiveCarStats(car.id, state.upgrades);
     this.updateStatRow('speed', state.upgrades.speed, effective.speedStat, state.totalCoins, isUnlocked);
-    this.updateStatRow('handling', state.upgrades.handling, effective.handlingStat, state.totalCoins, isUnlocked);
-    this.updateStatRow('nitro', state.upgrades.nitro, effective.nitroStat, state.totalCoins, isUnlocked);
+    this.updateStatRow('drift', state.upgrades.drift, effective.driftStat, state.totalCoins, isUnlocked);
+    this.updateStatRow('shield', state.upgrades.shield, effective.shieldStat, state.totalCoins, isUnlocked);
 
+    // Allow previewing customization even on locked cars visually or lock editing to owned
+    const cust = state.customization;
     this.paintBtns.forEach((btn, hex) => {
-      btn.classList.toggle('active', hex === state.paintHex);
+      btn.classList.toggle('active', hex === cust.paintHex);
+      btn.disabled = !isUnlocked;
+    });
+    this.finishBtns.forEach((btn, id) => {
+      btn.classList.toggle('active', id === cust.finish);
+      btn.disabled = !isUnlocked;
+    });
+    this.spoilerBtns.forEach((btn, id) => {
+      btn.classList.toggle('active', id === cust.spoiler);
       btn.disabled = !isUnlocked;
     });
     this.glowBtns.forEach((btn, hex) => {
-      btn.classList.toggle('active', hex === state.underglowHex);
+      btn.classList.toggle('active', hex === cust.underglowHex);
+      btn.disabled = !isUnlocked;
+    });
+    this.flameBtns.forEach((btn, hex) => {
+      btn.classList.toggle('active', hex === cust.nitroFlameHex);
+      btn.disabled = !isUnlocked;
+    });
+    this.rimBtns.forEach((btn, hex) => {
+      btn.classList.toggle('active', hex === cust.rimGlowHex);
       btn.disabled = !isUnlocked;
     });
 
@@ -283,6 +361,9 @@ export class GarageScreen {
     } else if (isUnlocked) {
       this.actionBtn.textContent = 'SELECT CAR';
       this.actionBtn.disabled = false;
+    } else if (!stageMet && car.unlockStageId) {
+      this.actionBtn.textContent = `CLEAR STAGE ${car.unlockStageId - 1} + ${car.price.toLocaleString()} CR`;
+      this.actionBtn.disabled = true;
     } else {
       const canAfford = state.totalCoins >= car.price;
       this.actionBtn.textContent = `UNLOCK (${car.price.toLocaleString()} CR)`;
@@ -294,9 +375,73 @@ export class GarageScreen {
     this.root.remove();
   }
 
-  private readonly rowElements = new Map<string, HTMLDivElement>();
+  private createSwatchSection(
+    label: string,
+    swatches: ReadonlyArray<{ name: string; hex: number }>,
+    glow: boolean,
+    onSelect: (hex: number) => void,
+    store: Map<number, HTMLButtonElement>
+  ): HTMLDivElement {
+    const sec = document.createElement('div');
+    sec.className = 'garage-swatches-section';
+    const lbl = document.createElement('div');
+    lbl.className = 'garage-section-label';
+    lbl.textContent = label;
+    const row = document.createElement('div');
+    row.className = 'swatch-row';
 
-  private createStatRow(label: string, onUpgrade: () => void): StatRowRefs {
+    for (const s of swatches) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = s.hex === 0 ? 'swatch-btn swatch-off' : 'swatch-btn';
+      btn.title = s.name;
+      btn.setAttribute('aria-label', `${label} ${s.name}`);
+      if (s.hex !== 0) {
+        const css = toCssHex(s.hex);
+        btn.style.backgroundColor = css;
+        if (glow) {
+          btn.style.boxShadow = `0 0 8px ${css}`;
+        }
+      } else {
+        btn.textContent = '×';
+      }
+      btn.addEventListener('click', () => onSelect(s.hex));
+      store.set(s.hex, btn);
+      row.appendChild(btn);
+    }
+
+    sec.append(lbl, row);
+    return sec;
+  }
+
+  private createPillSection<T extends string>(
+    label: string,
+    options: ReadonlyArray<{ id: T; label: string }>,
+    onSelect: (id: T) => void,
+    store: Map<T, HTMLButtonElement>
+  ): HTMLDivElement {
+    const sec = document.createElement('div');
+    sec.className = 'garage-swatches-section';
+    const lbl = document.createElement('div');
+    lbl.className = 'garage-section-label';
+    lbl.textContent = label;
+    const row = document.createElement('div');
+    row.className = 'garage-chip-row';
+
+    for (const opt of options) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn garage-chip-btn';
+      btn.textContent = opt.label;
+      btn.addEventListener('click', () => onSelect(opt.id));
+      store.set(opt.id, btn);
+      row.appendChild(btn);
+    }
+    sec.append(lbl, row);
+    return sec;
+  }
+
+  private createStatRow(key: CarStatKey, label: string, onUpgrade: () => void): StatRowRefs {
     const row = document.createElement('div');
     row.className = 'garage-stat-row';
 
@@ -325,23 +470,14 @@ export class GarageScreen {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'pill-btn garage-upg-btn';
-    btn.textContent = '+ 250 CR';
+    btn.textContent = '+250 CR';
     btn.addEventListener('click', onUpgrade);
 
     trackRow.append(bars, btn);
     row.append(header, trackRow);
-    this.rowElements.set(label, row);
+    this.rowElements.set(key, row);
 
     return { segments, valEl, btn };
-  }
-
-  private getStatRowElement(key: CarStatKey): HTMLDivElement {
-    const labelMap: Record<CarStatKey, string> = {
-      speed: 'TOP SPEED',
-      handling: 'HANDLING',
-      nitro: 'NITRO POWER',
-    };
-    return this.rowElements.get(labelMap[key])!;
   }
 
   private updateStatRow(
@@ -358,14 +494,14 @@ export class GarageScreen {
     }
 
     if (!isUnlocked) {
-      refs.btn.textContent = 'LOCKED';
+      refs.btn.textContent = 'LOCK';
       refs.btn.disabled = true;
     } else if (level >= MAX_UPGRADE_LEVEL) {
       refs.btn.textContent = 'MAX';
       refs.btn.disabled = true;
     } else {
       const cost = getUpgradeCost(level);
-      refs.btn.textContent = `+ ${cost} CR`;
+      refs.btn.textContent = `+${cost}`;
       refs.btn.disabled = totalCoins < cost;
     }
   }

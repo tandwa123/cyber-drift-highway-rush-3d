@@ -1,18 +1,19 @@
-import type { QualityPreset, SteeringMode } from '../config/constants';
+import type { QualityPreset, SteeringMode, SteeringSensitivity } from '../config/constants';
 import type { GameSettings } from '../services/StorageService';
 
 export interface SettingsModalCallbacks {
   onMusicVolumeChange: (volume: number) => void;
   onSfxVolumeChange: (volume: number) => void;
   onSteeringModeChange: (mode: SteeringMode) => void;
+  onSensitivityChange: (sensitivity: SteeringSensitivity) => void;
   onQualityChange: (preset: QualityPreset) => void;
   onHapticsChange: (enabled: boolean) => void;
   onClose: () => void;
 }
 
 /**
- * Settings modal for Music/SFX volume sliders, Touch/Gyro steering,
- * Low/Med/High graphics preset, and Haptics toggle.
+ * Zero-blur Settings modal for Music/SFX volume sliders, Split/2-Thumb/Swipe/Gyro steering,
+ * Steering Sensitivity (Slow/Normal/Fast), Low/Med/High graphics, and Vibration toggle.
  */
 export class SettingsModal {
   private readonly root: HTMLDivElement;
@@ -21,6 +22,7 @@ export class SettingsModal {
   private readonly sfxSlider: HTMLInputElement;
   private readonly sfxValEl: HTMLSpanElement;
   private readonly steeringButtons = new Map<SteeringMode, HTMLButtonElement>();
+  private readonly sensitivityButtons = new Map<SteeringSensitivity, HTMLButtonElement>();
   private readonly qualityButtons = new Map<QualityPreset, HTMLButtonElement>();
   private readonly hapticsOnBtn: HTMLButtonElement;
   private readonly hapticsOffBtn: HTMLButtonElement;
@@ -40,7 +42,7 @@ export class SettingsModal {
     rows.className = 'settings-grid';
 
     // Music slider
-    const musicRow = this.createSliderRow('MUSIC VOLUME', (val) => {
+    const musicRow = this.createSliderRow('MUSIC', (val) => {
       this.musicValEl.textContent = `${Math.round(val * 100)}%`;
       callbacks.onMusicVolumeChange(val);
     });
@@ -48,14 +50,14 @@ export class SettingsModal {
     this.musicValEl = musicRow.valEl;
 
     // SFX slider
-    const sfxRow = this.createSliderRow('SFX VOLUME', (val) => {
+    const sfxRow = this.createSliderRow('SFX', (val) => {
       this.sfxValEl.textContent = `${Math.round(val * 100)}%`;
       callbacks.onSfxVolumeChange(val);
     });
     this.sfxSlider = sfxRow.slider;
     this.sfxValEl = sfxRow.valEl;
 
-    // Steering Mode
+    // Steering Mode (Split-Edge default first!)
     const steerRow = document.createElement('div');
     steerRow.className = 'setting-row setting-row-wrap';
     const steerLabel = document.createElement('span');
@@ -65,9 +67,9 @@ export class SettingsModal {
     steerBtns.className = 'setting-pills setting-pills-wrap';
 
     const steeringOptions: ReadonlyArray<{ mode: SteeringMode; label: string }> = [
+      { mode: 'split-edge', label: 'SPLIT' },
       { mode: 'two-thumb', label: '2-THUMB' },
       { mode: 'swipe', label: 'SWIPE' },
-      { mode: 'split-edge', label: 'SPLIT' },
       { mode: 'gyro', label: 'GYRO' },
     ];
     for (const opt of steeringOptions) {
@@ -79,6 +81,30 @@ export class SettingsModal {
       steerBtns.appendChild(btn);
     }
     steerRow.append(steerLabel, steerBtns);
+
+    // Steering Sensitivity
+    const sensRow = document.createElement('div');
+    sensRow.className = 'setting-row';
+    const sensLabel = document.createElement('span');
+    sensLabel.className = 'setting-label';
+    sensLabel.textContent = 'SENSITIVITY';
+    const sensBtns = document.createElement('div');
+    sensBtns.className = 'setting-pills';
+
+    const sensOptions: ReadonlyArray<{ mode: SteeringSensitivity; label: string }> = [
+      { mode: 'slow', label: 'SLOW' },
+      { mode: 'normal', label: 'NORMAL' },
+      { mode: 'fast', label: 'FAST' },
+    ];
+    for (const opt of sensOptions) {
+      const btn = this.createPill(opt.label, () => {
+        this.setSensitivity(opt.mode);
+        callbacks.onSensitivityChange(opt.mode);
+      });
+      this.sensitivityButtons.set(opt.mode, btn);
+      sensBtns.appendChild(btn);
+    }
+    sensRow.append(sensLabel, sensBtns);
 
     // Graphics Quality
     const qualRow = document.createElement('div');
@@ -104,12 +130,12 @@ export class SettingsModal {
     }
     qualRow.append(qualLabel, qualBtns);
 
-    // Haptics
+    // Vibration / Haptics
     const hapRow = document.createElement('div');
     hapRow.className = 'setting-row';
     const hapLabel = document.createElement('span');
     hapLabel.className = 'setting-label';
-    hapLabel.textContent = 'HAPTICS';
+    hapLabel.textContent = 'VIBRATION';
     const hapBtns = document.createElement('div');
     hapBtns.className = 'setting-pills';
 
@@ -124,7 +150,7 @@ export class SettingsModal {
     hapBtns.append(this.hapticsOnBtn, this.hapticsOffBtn);
     hapRow.append(hapLabel, hapBtns);
 
-    rows.append(musicRow.row, sfxRow.row, steerRow, qualRow, hapRow);
+    rows.append(musicRow.row, sfxRow.row, steerRow, sensRow, qualRow, hapRow);
 
     const actions = document.createElement('div');
     actions.className = 'action-row';
@@ -148,6 +174,7 @@ export class SettingsModal {
     this.sfxSlider.value = String(Math.round(settings.sfxVolume * 100));
     this.sfxValEl.textContent = `${Math.round(settings.sfxVolume * 100)}%`;
     this.setSteeringMode(settings.steeringMode);
+    this.setSensitivity(settings.steeringSensitivity);
     this.setQuality(quality);
     this.setHaptics(settings.haptics);
     this.root.classList.remove('hidden');
@@ -164,6 +191,12 @@ export class SettingsModal {
   public setSteeringMode(mode: SteeringMode): void {
     this.steeringButtons.forEach((btn, key) => {
       btn.classList.toggle('active', key === mode);
+    });
+  }
+
+  public setSensitivity(sensitivity: SteeringSensitivity): void {
+    this.sensitivityButtons.forEach((btn, key) => {
+      btn.classList.toggle('active', key === sensitivity);
     });
   }
 

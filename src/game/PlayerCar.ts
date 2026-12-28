@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import {
+  createDefaultCustomization,
   getCarDef,
   getEffectiveCarStats,
+  type CarCustomization,
   type CarId,
   type CarUpgrades,
 } from '../config/cars';
@@ -49,6 +51,7 @@ export interface PlayerCarStep {
   speedRatio: number;
   isDrifting: boolean;
   isNitroActive: boolean;
+  isMegaTurbo: boolean;
   isBraking: boolean;
   driftAngle: number;
   nitroJustStarted: boolean;
@@ -70,6 +73,7 @@ export class PlayerCar {
   crashShake = 0;
 
   magnetTimer = 0;
+  megaTurboTimer = 0;
   hasShield = false;
   invulnTimer = 0;
   nitroUsesCount = 0;
@@ -105,6 +109,7 @@ export class PlayerCar {
     speedRatio: 0,
     isDrifting: false,
     isNitroActive: false,
+    isMegaTurbo: false,
     isBraking: false,
     driftAngle: 0,
     nitroJustStarted: false,
@@ -113,7 +118,8 @@ export class PlayerCar {
   constructor(scene: THREE.Scene) {
     this._scene = scene;
     const starter = getCarDef('viper');
-    this.rig = createPlayerCarRig('viper', starter.defaultPaint, starter.defaultUnderglow);
+    const defaultCust = createDefaultCustomization(starter);
+    this.rig = createPlayerCarRig('viper', defaultCust);
     this._rigCache.set('viper', this.rig);
     this.rig.group.position.set(0, 0, PLAYER_Z);
     scene.add(this.rig.group);
@@ -138,21 +144,16 @@ export class PlayerCar {
       this._smokeSlots.push({ active: false, x: 0, y: 0.24, z: 0, vx: 0, vy: 0, age: 0 });
     }
 
-    this.setCarConfig('viper', { speed: 1, handling: 1, nitro: 1 }, starter.defaultPaint, starter.defaultUnderglow);
+    this.setCarConfig('viper', { speed: 1, drift: 1, shield: 1 }, defaultCust);
     this.reset();
   }
 
-  setCarConfig(
-    carId: CarId,
-    upgrades: CarUpgrades,
-    paintColor: number,
-    underglowColor: number
-  ): void {
+  setCarConfig(carId: CarId, upgrades: CarUpgrades, customization: CarCustomization): void {
     if (carId !== this._carId) {
       this._scene.remove(this.rig.group);
       let nextRig = this._rigCache.get(carId);
       if (!nextRig) {
-        nextRig = createPlayerCarRig(carId, paintColor, underglowColor);
+        nextRig = createPlayerCarRig(carId, customization);
         this._rigCache.set(carId, nextRig);
       }
       nextRig.group.position.copy(this.rig.group.position);
@@ -163,12 +164,17 @@ export class PlayerCar {
       this._scene.add(this.rig.group);
     }
 
-    applyPlayerCarAppearance(this.rig, paintColor, underglowColor);
+    applyPlayerCarAppearance(this.rig, customization);
 
     const stats = getEffectiveCarStats(carId, upgrades);
     this._maxSpeedMult = stats.maxSpeedMult;
     this._steerMult = stats.steerMult;
     this._nitroMult = stats.nitroMult;
+  }
+
+  activateMegaTurbo(seconds: number = PHYSICS.megaTurboDuration): void {
+    this.megaTurboTimer = Math.max(this.megaTurboTimer, seconds);
+    this.invulnTimer = Math.max(this.invulnTimer, seconds + 0.5);
   }
 
   grantReviveShield(seconds = 2.6): void {
@@ -209,6 +215,7 @@ export class PlayerCar {
     this.crashShake = 0;
 
     this.magnetTimer = 0;
+    this.megaTurboTimer = 0;
     this.hasShield = false;
     this.invulnTimer = 0;
     this.nitroUsesCount = 0;
@@ -261,14 +268,20 @@ export class PlayerCar {
     if (this.magnetTimer > 0) {
       this.magnetTimer = Math.max(0, this.magnetTimer - clampedDt);
     }
+    if (this.megaTurboTimer > 0) {
+      this.megaTurboTimer = Math.max(0, this.megaTurboTimer - clampedDt);
+    }
     if (this.invulnTimer > 0) {
       this.invulnTimer = Math.max(0, this.invulnTimer - clampedDt);
     }
+    const isMegaTurbo = this.megaTurboTimer > 0;
 
     // Brake & Nitro activation (braking takes priority so dodging tight traffic feels crisp)
-    this.isBraking = input.brake;
+    this.isBraking = !isMegaTurbo && input.brake;
     const wasNitroActive = this.isNitroActive;
-    if (input.nitro && !this.isBraking) {
+    if (isMegaTurbo) {
+      this.isNitroActive = true;
+    } else if (input.nitro && !this.isBraking) {
       if (wasNitroActive && this.nitro > 0) {
         this.isNitroActive = true;
       } else if (!wasNitroActive && this.nitro >= PHYSICS.nitroMinThreshold) {
@@ -280,7 +293,7 @@ export class PlayerCar {
       this.isNitroActive = false;
     }
 
-    if (this.isNitroActive) {
+    if (this.isNitroActive && !isMegaTurbo) {
       const drainRate = PHYSICS.nitroDrainRate / this._nitroMult;
       this.nitro = Math.max(0, this.nitro - drainRate * clampedDt);
       if (this.nitro <= 0) {
@@ -288,7 +301,7 @@ export class PlayerCar {
       }
     }
 
-    const nitroJustStarted = !wasNitroActive && this.isNitroActive;
+    const nitroJustStarted = !wasNitroActive && this.isNitroActive && !isMegaTurbo;
     if (nitroJustStarted) {
       this.nitroUsesCount += 1;
     }
@@ -300,17 +313,23 @@ export class PlayerCar {
       this.nitro = Math.min(100, this.nitro + chargeRate * clampedDt);
     }
 
-    // Forward speed progression (scaled by car top speed stat & Brake input)
+    // Forward speed progression (scaled by car top speed stat, Brake & Mega Turbo)
     const maxNormal = PHYSICS.maxNormalSpeed * this._maxSpeedMult;
-    const targetSpeed = this.isBraking
-      ? PHYSICS.minBrakeSpeed
-      : this.isNitroActive
-        ? maxNormal * PHYSICS.nitroMultiplier
-        : maxNormal;
+    const targetSpeed = isMegaTurbo
+      ? maxNormal * PHYSICS.megaTurboMultiplier
+      : this.isBraking
+        ? PHYSICS.minBrakeSpeed
+        : this.isNitroActive
+          ? maxNormal * PHYSICS.nitroMultiplier
+          : maxNormal;
 
     const isSlowing = this.isBraking || this.speed > targetSpeed + 0.6;
     if (this.speed < targetSpeed) {
-      const accelRate = this.isNitroActive ? PHYSICS.acceleration * 2.4 : PHYSICS.acceleration;
+      const accelRate = isMegaTurbo
+        ? PHYSICS.acceleration * 4.5
+        : this.isNitroActive
+          ? PHYSICS.acceleration * 2.4
+          : PHYSICS.acceleration;
       this.speed = Math.min(targetSpeed, this.speed + accelRate * clampedDt);
     } else if (this.speed > targetSpeed) {
       const decelRate = this.isBraking ? PHYSICS.brakeDecel : PHYSICS.acceleration * 1.4;
@@ -361,8 +380,8 @@ export class PlayerCar {
       ? Math.max(-0.18, Math.min(0.28, this.verticalVel * 0.022))
       : this.isBraking
         ? -0.045
-        : this.isNitroActive
-          ? 0.025
+        : this.isNitroActive || isMegaTurbo
+          ? 0.03
           : 0;
     this._pitchAngle += (targetPitch - this._pitchAngle) * bodyAlpha;
 
@@ -391,31 +410,47 @@ export class PlayerCar {
     this._brakeIntensity += (targetBrakeIntensity - this._brakeIntensity) * bodyAlpha;
     this.rig.brakeLightMat.emissiveIntensity = this._brakeIntensity;
 
-    // Twin Nitro exhaust flames
-    this.rig.leftFlame.visible = this.isNitroActive;
-    this.rig.rightFlame.visible = this.isNitroActive;
-    if (this.isNitroActive) {
-      const flickerL = 0.88 + Math.sin(elapsedTime * 50) * 0.26;
-      const flickerR = 0.88 + Math.cos(elapsedTime * 54) * 0.26;
-      this.rig.leftFlame.scale.set(1, 1, flickerL);
-      this.rig.rightFlame.scale.set(1, 1, flickerR);
+    // Twin Nitro / Mega Turbo exhaust flames
+    const showFlames = this.isNitroActive || isMegaTurbo;
+    this.rig.leftFlame.visible = showFlames;
+    this.rig.rightFlame.visible = showFlames;
+    if (showFlames) {
+      const turboScale = isMegaTurbo ? 1.55 : 1.0;
+      const flickerL = (0.88 + Math.sin(elapsedTime * 50) * 0.26) * turboScale;
+      const flickerR = (0.88 + Math.cos(elapsedTime * 54) * 0.26) * turboScale;
+      this.rig.leftFlame.scale.set(isMegaTurbo ? 1.3 : 1, isMegaTurbo ? 1.3 : 1, flickerL);
+      this.rig.rightFlame.scale.set(isMegaTurbo ? 1.3 : 1, isMegaTurbo ? 1.3 : 1, flickerR);
     }
 
     // Energy shield dome visibility & pulse
-    const showShield = this.hasShield || this.invulnTimer > 0;
+    const showShield = this.hasShield || this.invulnTimer > 0 || isMegaTurbo;
     this.rig.shieldMesh.visible = showShield;
     if (showShield) {
       const shieldMat = this.rig.shieldMesh.material as THREE.MeshBasicMaterial;
-      shieldMat.opacity =
-        this.invulnTimer > 0 && !this.hasShield
+      shieldMat.color.setHex(isMegaTurbo ? 0xffd166 : 0x38bdf8);
+      shieldMat.opacity = isMegaTurbo
+        ? 0.28 + Math.sin(elapsedTime * 14) * 0.08
+        : this.invulnTimer > 0 && !this.hasShield
           ? 0.14 + Math.abs(Math.sin(elapsedTime * 18)) * 0.22
           : 0.24 + Math.sin(elapsedTime * 5) * 0.06;
-      this.rig.shieldMesh.rotation.y += clampedDt * 1.1;
+      this.rig.shieldMesh.rotation.y += clampedDt * (isMegaTurbo ? 2.4 : 1.1);
     }
 
-    // Subtle underglow pulse
+    // Subtle underglow & Nova hypercar aura pulse
     if (this.rig.underglow.visible) {
-      this.rig.underglowMat.opacity = this.isNitroActive ? 0.92 : this.isDrifting ? 0.82 : 0.62;
+      this.rig.underglowMat.opacity = isMegaTurbo
+        ? 1.0
+        : this.isNitroActive
+          ? 0.92
+          : this.isDrifting
+            ? 0.82
+            : 0.62;
+    }
+    if (this.rig.auraMesh) {
+      const auraMat = this.rig.auraMesh.material as THREE.MeshBasicMaterial;
+      const s = 1 + Math.sin(elapsedTime * (isMegaTurbo ? 12 : 4)) * (isMegaTurbo ? 0.12 : 0.05);
+      this.rig.auraMesh.scale.set(0.86 * s, 1, 1.34 * s);
+      auraMat.opacity = (isMegaTurbo ? 0.72 : this.isNitroActive ? 0.58 : 0.34) + Math.sin(elapsedTime * 6) * 0.08;
     }
 
     // Update & emit rear tire skid marks + tire smoke puffs (grounded only)
@@ -428,7 +463,7 @@ export class PlayerCar {
     const distanceDelta = this.speed * clampedDt;
     const speedKmh = Math.round(this.speed * SPEED_TO_KMH);
     const speedRatio = Math.min(
-      1.2,
+      1.35,
       Math.max(0, this.speed / (PHYSICS.maxNormalSpeed * PHYSICS.nitroMultiplier))
     );
 
@@ -437,6 +472,7 @@ export class PlayerCar {
     this._stepResult.speedRatio = speedRatio;
     this._stepResult.isDrifting = this.isDrifting;
     this._stepResult.isNitroActive = this.isNitroActive;
+    this._stepResult.isMegaTurbo = isMegaTurbo;
     this._stepResult.isBraking = this.isBraking;
     this._stepResult.driftAngle = this.driftAngle;
     this._stepResult.nitroJustStarted = nitroJustStarted;

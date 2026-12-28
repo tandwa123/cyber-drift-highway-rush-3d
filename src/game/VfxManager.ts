@@ -180,7 +180,8 @@ export class VfxManager {
     speedRatio: number,
     isNitro: boolean,
     isDrifting: boolean,
-    rainIntensity: number
+    rainIntensity: number,
+    isMegaTurbo = false
   ): void {
     const clampedDt = dt > 0 ? dt : 0;
     this._elapsed += clampedDt;
@@ -216,14 +217,14 @@ export class VfxManager {
       this._rainMesh.visible = false;
     }
 
-    // 2. Update InstancedMesh speed lines (smoothly kick in on fast speed / Nitro)
-    const speedIntensity = isNitro
+    // 2. Update InstancedMesh speed lines (smoothly kick in on fast speed / Nitro / Mega Turbo)
+    const speedIntensity = isNitro || isMegaTurbo
       ? 1.0
       : Math.max(0, Math.min(0.65, (speedRatio - 0.58) * 1.4));
     if (speedIntensity > 0.05) {
       this._speedMesh.visible = true;
-      this._speedMat.opacity = isNitro ? 0.72 : speedIntensity * 0.42;
-      this._speedMat.color.setHex(isNitro ? 0x00f0ff : 0xe0f2fe);
+      this._speedMat.opacity = isMegaTurbo ? 0.9 : isNitro ? 0.72 : speedIntensity * 0.42;
+      this._speedMat.color.setHex(isMegaTurbo ? 0xffd166 : isNitro ? 0x00f0ff : 0xe0f2fe);
       const count = Math.floor(POOL_SIZES.speedLines * this._qualityScale);
       for (let i = 0; i < POOL_SIZES.speedLines; i++) {
         if (i >= count) {

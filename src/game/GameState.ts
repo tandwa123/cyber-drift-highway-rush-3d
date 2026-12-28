@@ -1,7 +1,14 @@
 import type { CarId } from '../config/cars';
 import type { CameraMode } from '../config/constants';
 
-export type GamePhase = 'MENU' | 'GARAGE' | 'PLAYING' | 'PAUSED' | 'CRASHED';
+export type GamePhase =
+  | 'MENU'
+  | 'GARAGE'
+  | 'COUNTDOWN'
+  | 'PLAYING'
+  | 'PAUSED'
+  | 'CRASHED'
+  | 'STAGE_CLEAR';
 
 export interface InputState {
   steer: number;
@@ -25,14 +32,24 @@ export interface RunSnapshot {
   coinsRun: number;
   totalCoins: number;
   nearMisses: number;
+  driftMetersRun: number;
+  nitroUsesRun: number;
+  bossDodgesRun: number;
   zoneName: string;
   zoneId: string;
   cameraMode: CameraMode;
   fps: number;
   isNewBest: boolean;
   magnetRemaining: number;
+  megaTurboRemaining: number;
   shieldActive: boolean;
   reviveUsed: boolean;
   coinsDoubled: boolean;
   selectedCarId: CarId;
+  activeStageId: number | null;
+  stageTargetDist: number;
+  stageEarnedStars: number;
+  stageRewardCr: number;
+  nextLockedCarName: string;
+  nextLockedCarGapCr: number;
 }

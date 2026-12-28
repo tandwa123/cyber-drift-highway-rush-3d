@@ -12,14 +12,19 @@ import {
   getUpgradeCost,
   type CarId,
   type CarStatKey,
+  type PaintFinish,
+  type SpoilerStyle,
 } from './config/cars';
 import {
   PHYSICS,
   type CameraMode,
   type QualityPreset,
   type SteeringMode,
+  type SteeringSensitivity,
 } from './config/constants';
+import { DAILY_REWARDS, getTodayKey, getYesterdayKey } from './config/dailyRewards';
 import type { MissionDef } from './config/missions';
+import { STAGES, getStageDef, type StageDef } from './config/stages';
 import { GameEngine } from './engine/GameEngine';
 import { BossManager } from './game/BossManager';
 import type { GamePhase, RunSnapshot } from './game/GameState';
@@ -35,6 +40,9 @@ import { MockAdProvider } from './services/AdService';
 import { HapticsService } from './services/HapticsService';
 import { StorageService, type SaveData } from './services/StorageService';
 import { UIManager } from './ui/UIManager';
+
+const COUNTDOWN_DURATION = 2.55;
+const CRASH_SLOWMO_DURATION = 0.3;
 
 async function initCapacitorShell(): Promise<void> {
   try {
@@ -85,10 +93,7 @@ async function bootstrap(): Promise<void> {
 
   let phase: GamePhase = 'MENU';
   let cameraMode: CameraMode = 'chase';
-  let previewCarIndex = Math.max(
-    0,
-    CARS.findIndex((c) => c.id === saveData.selectedCarId)
-  );
+  let previewCarId: CarId = saveData.selectedCarId;
   let garageYaw = -0.65;
   let garageYawVel = 0;
   let garagePopScale = 1;
@@ -104,13 +109,41 @@ async function bootstrap(): Promise<void> {
   let currentZoneId = 'night_city';
   let currentZoneName = 'NEON NIGHT CITY';
   let showTutorialOnNextPlay = !saveData.tutorialSeen;
+
+  // Master Overhaul: Stage, Countdown, Crash Slow-Mo & Run Metrics
+  let activeStageId: number | null = null;
+  let stageZoneStartDist = 0;
+  let countdownTimer = 0;
+  let lastCountdownLabel = '';
+  let crashSlowMoTimer = 0;
+  let driftMetersRun = 0;
+  let bossDodgesRun = 0;
+  let stageEarnedStars = 0;
+  let stageRewardCr = 0;
+
   const completedMissionsThisRun: MissionDef[] = [];
+
+  const getActiveStageDef = (): StageDef | undefined =>
+    activeStageId !== null ? getStageDef(activeStageId) : undefined;
+
+  const canClaimDailyToday = (): boolean => saveData.daily.lastClaimDate !== getTodayKey();
+
+  const getEffectiveStreakDay = (): number => {
+    const today = getTodayKey();
+    if (saveData.daily.lastClaimDate === today) {
+      return Math.max(1, Math.min(7, saveData.daily.streakDay));
+    }
+    if (saveData.daily.lastClaimDate === getYesterdayKey()) {
+      const next = saveData.daily.streakDay + 1;
+      return next > 7 ? 1 : Math.max(1, next);
+    }
+    return 1;
+  };
 
   const applySelectedCarToPlayer = (carId: CarId): void => {
     const upgrades = saveData.carUpgrades[carId];
-    const paint = saveData.carPaints[carId];
-    const glow = saveData.carUnderglows[carId];
-    playerCar.setCarConfig(carId, upgrades, paint, glow);
+    const cust = saveData.carCustomizations[carId];
+    playerCar.setCarConfig(carId, upgrades, cust);
   };
 
   applySelectedCarToPlayer(saveData.selectedCarId);
@@ -122,6 +155,20 @@ async function bootstrap(): Promise<void> {
     saveData.quality = engine.getQuality();
     saveData.missions = missionManager.serialize();
     void storage.saveAll(saveData);
+  };
+
+  const computeNextLockedCar = (): { name: string; gapCr: number } => {
+    const total = scoreSystem.getState().totalCoins;
+    for (let i = 0; i < CARS.length; i++) {
+      const car = CARS[i]!;
+      if (!saveData.unlockedCars.includes(car.id)) {
+        return {
+          name: car.name,
+          gapCr: Math.max(0, car.price - total),
+        };
+      }
+    }
+    return { name: '', gapCr: 0 };
   };
 
   const snapshot: RunSnapshot = {
@@ -139,6 +186,9 @@ async function bootstrap(): Promise<void> {
     coinsRun: 0,
     totalCoins: saveData.totalCoins,
     nearMisses: 0,
+    driftMetersRun: 0,
+    nitroUsesRun: 0,
+    bossDodgesRun: 0,
     zoneName: currentZoneName,
     zoneId: currentZoneId,
     cameraMode,
@@ -146,13 +196,22 @@ async function bootstrap(): Promise<void> {
     isNewBest: false,
     magnetRemaining: 0,
     shieldActive: false,
+    megaTurboRemaining: 0,
     reviveUsed: false,
     coinsDoubled: false,
     selectedCarId: saveData.selectedCarId,
+    activeStageId: null,
+    stageTargetDist: 0,
+    stageEarnedStars: 0,
+    stageRewardCr: 0,
+    nextLockedCarName: '',
+    nextLockedCarGapCr: 0,
   };
 
   const syncSnapshotFromState = (): void => {
     const state = scoreSystem.getState();
+    const nextCar = computeNextLockedCar();
+    const stageDef = getActiveStageDef();
     snapshot.phase = phase;
     snapshot.score = state.score;
     snapshot.highScore = state.highScore;
@@ -160,6 +219,9 @@ async function bootstrap(): Promise<void> {
     snapshot.coinsRun = state.coinsRun;
     snapshot.totalCoins = state.totalCoins;
     snapshot.nearMisses = state.nearMisses;
+    snapshot.driftMetersRun = Math.floor(driftMetersRun);
+    snapshot.nitroUsesRun = playerCar.nitroUsesCount;
+    snapshot.bossDodgesRun = bossDodgesRun;
     snapshot.driftCombo = state.driftCombo;
     snapshot.closeCallCombo = state.closeCallCombo;
     snapshot.isNewBest = state.isNewBest;
@@ -169,13 +231,21 @@ async function bootstrap(): Promise<void> {
     snapshot.zoneName = currentZoneName;
     snapshot.magnetRemaining = playerCar.magnetTimer;
     snapshot.shieldActive = playerCar.hasShield;
+    snapshot.megaTurboRemaining = playerCar.megaTurboTimer;
     snapshot.reviveUsed = reviveUsed;
     snapshot.coinsDoubled = coinsDoubled;
     snapshot.selectedCarId = saveData.selectedCarId;
+    snapshot.activeStageId = activeStageId;
+    snapshot.stageTargetDist = stageDef?.targetDist ?? 0;
+    snapshot.stageEarnedStars = stageEarnedStars;
+    snapshot.stageRewardCr = stageRewardCr;
+    snapshot.nextLockedCarName = nextCar.name;
+    snapshot.nextLockedCarGapCr = nextCar.gapCr;
   };
 
   const inputManager = new InputManager(uiRoot);
   inputManager.setSteeringMode(saveData.settings.steeringMode);
+  inputManager.setSensitivity(saveData.settings.steeringSensitivity);
 
   const refreshMenuMeta = (): void => {
     const state = scoreSystem.getState();
@@ -184,21 +254,21 @@ async function bootstrap(): Promise<void> {
       state.highScore,
       state.totalCoins,
       carDef.name,
-      missionManager.getActiveMissions()
+      missionManager.getActiveMissions(),
+      canClaimDailyToday()
     );
   };
 
   const refreshGarageView = (): void => {
-    const previewCar = CARS[previewCarIndex] ?? CARS[0]!;
     const scoreState = scoreSystem.getState();
     uiManager.updateGarage({
-      previewCarId: previewCar.id,
+      previewCarId,
       equippedCarId: saveData.selectedCarId,
       unlockedCars: saveData.unlockedCars,
+      unlockedStage: saveData.unlockedStage,
       totalCoins: scoreState.totalCoins,
-      upgrades: saveData.carUpgrades[previewCar.id],
-      paintHex: saveData.carPaints[previewCar.id],
-      underglowHex: saveData.carUnderglows[previewCar.id],
+      upgrades: saveData.carUpgrades[previewCarId],
+      customization: saveData.carCustomizations[previewCarId],
     });
   };
 
@@ -232,12 +302,28 @@ async function bootstrap(): Promise<void> {
     audioManager.startMusic();
   };
 
-  const startNewRun = (): void => {
+  const beginRun = (stageId: number | null): void => {
     unlockAudio();
     sfx.playClick();
+
+    activeStageId = stageId;
+    const stageDef = getActiveStageDef();
+    stageZoneStartDist = stageDef?.zoneStartDist ?? 0;
+
     applySelectedCarToPlayer(saveData.selectedCarId);
     playerCar.reset();
-    highwayManager.reset();
+
+    // Apply any unclaimed-start boost earned from Daily Login Rewards
+    if (saveData.daily.pendingBoost !== 'none') {
+      const boost = saveData.daily.pendingBoost;
+      saveData.daily.pendingBoost = 'none';
+      if (boost === 'shield') playerCar.hasShield = true;
+      if (boost === 'magnet') playerCar.magnetTimer = 12;
+      if (boost === 'mega_turbo') playerCar.activateMegaTurbo(PHYSICS.megaTurboDuration);
+      persistSave();
+    }
+
+    highwayManager.reset(stageZoneStartDist);
     trafficManager.reset();
     pickupManager.reset();
     vfxManager.reset();
@@ -247,47 +333,154 @@ async function bootstrap(): Promise<void> {
     reviveUsed = false;
     coinsDoubled = false;
     closeCallShake = 0;
-    currentZoneId = 'night_city';
-    currentZoneName = 'NEON NIGHT CITY';
-    audioManager.setZoneMood('night_city');
+    crashSlowMoTimer = 0;
+    driftMetersRun = 0;
+    bossDodgesRun = 0;
+    stageEarnedStars = 0;
+    stageRewardCr = 0;
+    countdownTimer = COUNTDOWN_DURATION;
+    lastCountdownLabel = '';
+
+    const startZoneId = stageDef?.zoneId ?? 'night_city';
+    currentZoneId = startZoneId;
+    currentZoneName = stageDef ? stageDef.title.toUpperCase() : 'NEON NIGHT CITY';
+    audioManager.setZoneMood(startZoneId);
     playerCar.rig.group.scale.set(1, 1, 1);
     engine.cameraRig.setMode(cameraMode);
-    engine.cameraRig.reset();
+    engine.cameraRig.updateCountdown(0, 0);
+
     snapshot.speedKmh = 0;
     snapshot.nitro = playerCar.nitro;
     snapshot.isNitroActive = false;
     snapshot.isDrifting = false;
     snapshot.isBraking = false;
-    setPhase('PLAYING');
-    if (showTutorialOnNextPlay) {
-      showTutorialOnNextPlay = false;
-      uiManager.showTutorial(saveData.settings.steeringMode, () => {
-        if (!saveData.tutorialSeen) {
-          saveData.tutorialSeen = true;
-          persistSave();
-        }
-      });
-    } else {
-      uiManager.showZoneBanner(1, 'NEON NIGHT CITY', 'CYAN METROPOLIS • ARCH SECTOR');
-    }
+    setPhase('COUNTDOWN');
     uiManager.updateHud(snapshot);
+  };
+
+  const startEndlessRun = (): void => beginRun(null);
+  const startStageRun = (stageId: number): void => beginRun(stageId);
+  const restartCurrentRun = (): void => beginRun(activeStageId);
+
+  const handleNextStage = (): void => {
+    if (activeStageId !== null && activeStageId < STAGES.length) {
+      beginRun(activeStageId + 1);
+    } else {
+      beginRun(null);
+    }
+  };
+
+  const completeActiveStage = (stage: StageDef): void => {
+    const state = scoreSystem.getState();
+    const goalMet: [boolean, boolean, boolean] = [false, false, false];
+    let earned = 0;
+
+    for (let i = 0; i < stage.stars.length; i++) {
+      const g = stage.stars[i]!;
+      let met = false;
+      switch (g.metric) {
+        case 'finish':
+          met = state.distanceMeters >= g.target;
+          break;
+        case 'nearMisses':
+          met = state.nearMisses >= g.target;
+          break;
+        case 'driftMeters':
+          met = driftMetersRun >= g.target;
+          break;
+        case 'coins':
+          met = state.coinsRun >= g.target;
+          break;
+        case 'nitroUses':
+          met = playerCar.nitroUsesCount >= g.target;
+          break;
+        case 'bossDodges':
+          met = bossDodgesRun >= g.target;
+          break;
+      }
+      goalMet[i] = met;
+      if (met) earned += 1;
+    }
+
+    const prevBest = saveData.stageStars[stage.id] ?? 0;
+    if (earned > prevBest) {
+      saveData.stageStars[stage.id] = earned;
+    }
+    if (stage.id >= saveData.unlockedStage && stage.id < STAGES.length) {
+      saveData.unlockedStage = stage.id + 1;
+    }
+
+    const rewardCr = stage.clearRewardCr + Math.max(0, earned - 1) * stage.starBonusCr;
+    stageEarnedStars = earned;
+    stageRewardCr = rewardCr;
+    scoreSystem.addBonusCoins(rewardCr);
+    persistSave();
+    refreshMenuMeta();
+
+    sfx.playStageClear();
+    haptics.medium();
+    uiManager.setBossAlert(false);
+    setPhase('STAGE_CLEAR');
+    uiManager.showStageClear(
+      stage,
+      earned,
+      goalMet,
+      rewardCr,
+      stage.id < STAGES.length
+    );
+  };
+
+  const triggerCrashImpact = (): void => {
+    playerCar.crashShake = 1.0;
+    closeCallShake = 0;
+    crashSlowMoTimer = CRASH_SLOWMO_DURATION;
+    vfxManager.emitSparks(playerCar.x, 0.7, 0.2, 20, 7.5, 0xff2e55);
+    sfx.playCrash();
+    haptics.heavy();
+    uiManager.setBossAlert(false);
+    inputManager.setGameplayActive(false);
   };
 
   const openGarage = (): void => {
     unlockAudio();
     sfx.playClick();
-    previewCarIndex = Math.max(
-      0,
-      CARS.findIndex((c) => c.id === saveData.selectedCarId)
-    );
+    previewCarId = saveData.selectedCarId;
     garageYaw = -0.65;
     garageYawVel = 0;
     garagePopScale = 0.88;
     playerCar.reset();
-    const previewCar = CARS[previewCarIndex] ?? CARS[0]!;
-    applySelectedCarToPlayer(previewCar.id);
+    applySelectedCarToPlayer(previewCarId);
     refreshGarageView();
     setPhase('GARAGE');
+  };
+
+  const openStages = (): void => {
+    unlockAudio();
+    sfx.playClick();
+    uiManager.showStageSelect(saveData.unlockedStage, saveData.stageStars);
+  };
+
+  const openDaily = (): void => {
+    unlockAudio();
+    sfx.playClick();
+    uiManager.showDailyRewards(getEffectiveStreakDay(), canClaimDailyToday());
+  };
+
+  const claimDailyReward = (): void => {
+    if (!canClaimDailyToday()) return;
+    const streakDay = getEffectiveStreakDay();
+    const reward = DAILY_REWARDS[streakDay - 1]!;
+    saveData.daily.lastClaimDate = getTodayKey();
+    saveData.daily.streakDay = streakDay;
+    if (reward.boost !== 'none') {
+      saveData.daily.pendingBoost = reward.boost;
+    }
+    scoreSystem.addBonusCoins(reward.coins);
+    persistSave();
+    sfx.playStageClear();
+    haptics.medium();
+    refreshMenuMeta();
+    uiManager.showDailyRewards(streakDay, false);
   };
 
   const pauseRun = (): void => {
@@ -327,10 +520,14 @@ async function bootstrap(): Promise<void> {
 
   const returnToMainMenu = (): void => {
     sfx.playClick();
+    activeStageId = null;
+    stageZoneStartDist = 0;
+    crashSlowMoTimer = 0;
+    countdownTimer = 0;
     applySelectedCarToPlayer(saveData.selectedCarId);
     playerCar.reset();
     playerCar.rig.group.scale.set(1, 1, 1);
-    highwayManager.reset();
+    highwayManager.reset(0);
     trafficManager.reset();
     pickupManager.reset();
     vfxManager.reset();
@@ -417,6 +614,14 @@ async function bootstrap(): Promise<void> {
     persistSave();
   };
 
+  const handleSensitivityChange = (sensitivity: SteeringSensitivity): void => {
+    unlockAudio();
+    sfx.playClick();
+    saveData.settings.steeringSensitivity = sensitivity;
+    inputManager.setSensitivity(sensitivity);
+    persistSave();
+  };
+
   const handleHapticsChange = (enabled: boolean): void => {
     sfx.playClick();
     saveData.settings.haptics = enabled;
@@ -436,18 +641,18 @@ async function bootstrap(): Promise<void> {
     return muted;
   };
 
-  const cycleGarageCar = (dir: -1 | 1): void => {
+  const handleGarageSelectPreviewCar = (carId: CarId): void => {
+    if (previewCarId === carId) return;
     sfx.playClick();
-    previewCarIndex = (previewCarIndex + dir + CARS.length) % CARS.length;
-    const car = CARS[previewCarIndex]!;
-    applySelectedCarToPlayer(car.id);
+    previewCarId = carId;
+    applySelectedCarToPlayer(carId);
     garagePopScale = 0.86;
-    garageYawVel += dir * 1.4;
+    garageYawVel += 1.25;
     refreshGarageView();
   };
 
   const handleGarageSelectOrUnlock = (): void => {
-    const car = CARS[previewCarIndex]!;
+    const car = getCarDef(previewCarId);
     const unlocked = saveData.unlockedCars.includes(car.id);
     if (unlocked) {
       sfx.playClick();
@@ -459,6 +664,10 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
+    if (car.unlockStageId && saveData.unlockedStage < car.unlockStageId) {
+      return;
+    }
+
     const total = scoreSystem.getState().totalCoins;
     if (total < car.price) return;
 
@@ -466,7 +675,7 @@ async function bootstrap(): Promise<void> {
     saveData.unlockedCars.push(car.id);
     saveData.selectedCarId = car.id;
     applySelectedCarToPlayer(car.id);
-    sfx.playPowerup();
+    sfx.playStageClear();
     haptics.medium();
     persistSave();
     refreshMenuMeta();
@@ -474,9 +683,8 @@ async function bootstrap(): Promise<void> {
   };
 
   const handleGarageUpgradeStat = (stat: CarStatKey): void => {
-    const car = CARS[previewCarIndex]!;
-    if (!saveData.unlockedCars.includes(car.id)) return;
-    const upgrades = saveData.carUpgrades[car.id];
+    if (!saveData.unlockedCars.includes(previewCarId)) return;
+    const upgrades = saveData.carUpgrades[previewCarId];
     const currentLevel = upgrades[stat];
     if (currentLevel >= MAX_UPGRADE_LEVEL) return;
 
@@ -486,7 +694,7 @@ async function bootstrap(): Promise<void> {
 
     upgrades[stat] = currentLevel + 1;
     scoreSystem.setTotalCoins(total - cost);
-    applySelectedCarToPlayer(car.id);
+    applySelectedCarToPlayer(previewCarId);
     garagePopScale = 1.06;
     sfx.playPowerup();
     haptics.light();
@@ -495,21 +703,10 @@ async function bootstrap(): Promise<void> {
     refreshGarageView();
   };
 
-  const handleGaragePaintChange = (hex: number): void => {
-    const car = CARS[previewCarIndex]!;
-    if (!saveData.unlockedCars.includes(car.id)) return;
-    saveData.carPaints[car.id] = hex;
-    applySelectedCarToPlayer(car.id);
-    sfx.playClick();
-    persistSave();
-    refreshGarageView();
-  };
-
-  const handleGarageUnderglowChange = (hex: number): void => {
-    const car = CARS[previewCarIndex]!;
-    if (!saveData.unlockedCars.includes(car.id)) return;
-    saveData.carUnderglows[car.id] = hex;
-    applySelectedCarToPlayer(car.id);
+  const updateGarageCustomization = (mutator: (c: SaveData['carCustomizations'][CarId]) => void): void => {
+    if (!saveData.unlockedCars.includes(previewCarId)) return;
+    mutator(saveData.carCustomizations[previewCarId]);
+    applySelectedCarToPlayer(previewCarId);
     sfx.playClick();
     persistSave();
     refreshGarageView();
@@ -522,11 +719,16 @@ async function bootstrap(): Promise<void> {
   };
 
   const uiManager = new UIManager(uiRoot, {
-    onStart: startNewRun,
+    onStart: startEndlessRun,
+    onStartStage: startStageRun,
+    onNextStage: handleNextStage,
+    onOpenStages: openStages,
+    onOpenDaily: openDaily,
+    onClaimDaily: claimDailyReward,
     onOpenGarage: openGarage,
     onPause: pauseRun,
     onResume: resumeRun,
-    onRestart: startNewRun,
+    onRestart: restartCurrentRun,
     onMainMenu: returnToMainMenu,
     onRevive: () => {
       void handleRevive();
@@ -538,15 +740,19 @@ async function bootstrap(): Promise<void> {
     onMusicVolumeChange: handleMusicVolumeChange,
     onSfxVolumeChange: handleSfxVolumeChange,
     onSteeringModeChange: handleSteeringModeChange,
+    onSensitivityChange: handleSensitivityChange,
     onHapticsChange: handleHapticsChange,
     onToggleMute: handleToggleMute,
     onToggleCamera: toggleCameraMode,
-    onGaragePrevCar: () => cycleGarageCar(-1),
-    onGarageNextCar: () => cycleGarageCar(1),
+    onGarageSelectPreviewCar: handleGarageSelectPreviewCar,
     onGarageSelectOrUnlock: handleGarageSelectOrUnlock,
     onGarageUpgradeStat: handleGarageUpgradeStat,
-    onGaragePaintChange: handleGaragePaintChange,
-    onGarageUnderglowChange: handleGarageUnderglowChange,
+    onGaragePaintChange: (hex) => updateGarageCustomization((c) => { c.paintHex = hex; }),
+    onGarageFinishChange: (finish: PaintFinish) => updateGarageCustomization((c) => { c.finish = finish; }),
+    onGarageSpoilerChange: (spoiler: SpoilerStyle) => updateGarageCustomization((c) => { c.spoiler = spoiler; }),
+    onGarageUnderglowChange: (hex) => updateGarageCustomization((c) => { c.underglowHex = hex; }),
+    onGarageNitroFlameChange: (hex) => updateGarageCustomization((c) => { c.nitroFlameHex = hex; }),
+    onGarageRimGlowChange: (hex) => updateGarageCustomization((c) => { c.rimGlowHex = hex; }),
     onGarageRotateDrag: handleGarageRotateDrag,
     onExitApp: () => {
       void CapApp.exitApp().catch(() => {
@@ -567,13 +773,16 @@ async function bootstrap(): Promise<void> {
   refreshMenuMeta();
   setPhase('MENU');
 
-  // Smooth fast Splash/Loading fade-out (~0.95s total visible, then removed from hit-testing)
+  // Smooth fast Splash/Loading fade-out (~0.95s), then show Daily Login Reward if unclaimed today
   const splashEl = document.getElementById('splash-screen');
   if (splashEl) {
     window.setTimeout(() => {
       splashEl.classList.add('splash-fade-out');
       window.setTimeout(() => {
         splashEl.remove();
+        if (phase === 'MENU' && canClaimDailyToday()) {
+          uiManager.showDailyRewards(getEffectiveStreakDay(), true);
+        }
       }, 420);
     }, 680);
   }
@@ -600,12 +809,22 @@ async function bootstrap(): Promise<void> {
         uiManager.hideSettings();
         return;
       }
-      if (phase === 'GARAGE' || phase === 'CRASHED') {
+      if (uiManager.isDailyRewardsVisible()) {
+        uiManager.hideDailyRewards();
+        return;
+      }
+      if (uiManager.isStageSelectVisible()) {
+        uiManager.hideStageSelect();
+        return;
+      }
+      if (phase === 'GARAGE' || phase === 'CRASHED' || phase === 'STAGE_CLEAR') {
         returnToMainMenu();
       } else if (phase === 'PLAYING') {
         pauseRun();
       } else if (phase === 'PAUSED') {
         resumeRun();
+      } else if (phase === 'COUNTDOWN') {
+        returnToMainMenu();
       } else {
         uiManager.showExitConfirm();
       }
@@ -635,12 +854,12 @@ async function bootstrap(): Promise<void> {
   let lastTime = performance.now();
 
   const frame = (now: number): void => {
-    const dt = Math.min((now - lastTime) / 1000, 0.05);
+    const rawDt = Math.min((now - lastTime) / 1000, 0.05);
     lastTime = now;
 
     // Rolling FPS calculation
     fpsFrames += 1;
-    fpsElapsed += dt;
+    fpsElapsed += rawDt;
     if (fpsElapsed >= 0.5) {
       currentFps = Math.round(fpsFrames / fpsElapsed);
       fpsFrames = 0;
@@ -648,18 +867,21 @@ async function bootstrap(): Promise<void> {
     }
 
     if (phase === 'MENU') {
-      elapsedTime += dt;
-      attractDist += 28 * dt;
-      const zone = highwayManager.update(dt, 28, attractDist);
+      elapsedTime += rawDt;
+      attractDist += 28 * rawDt;
+      const zone = highwayManager.update(rawDt, 28, attractDist);
       currentZoneId = zone.zoneId;
       currentZoneName = zone.zoneName;
-      // Gentle showroom orbit around the live cruising 3D player car
       const sway = Math.sin(elapsedTime * 0.48) * 1.6;
       playerCar.rig.group.position.set(0, 0, 0);
       playerCar.rig.group.rotation.y = Math.sin(elapsedTime * 0.35) * 0.14;
       playerCar.rig.bodyGroup.rotation.set(0, 0, Math.sin(elapsedTime * 0.48) * 0.025);
       for (let i = 0; i < playerCar.rig.wheels.length; i++) {
-        playerCar.rig.wheels[i]!.rotation.x -= dt * 36;
+        playerCar.rig.wheels[i]!.rotation.x -= rawDt * 36;
+      }
+      if (playerCar.rig.auraMesh) {
+        const s = 1 + Math.sin(elapsedTime * 4) * 0.06;
+        playerCar.rig.auraMesh.scale.set(0.86 * s, 1, 1.34 * s);
       }
       if (Math.abs(engine.camera.fov - 56) > 0.1) {
         engine.camera.fov = 56;
@@ -668,25 +890,105 @@ async function bootstrap(): Promise<void> {
       engine.camera.position.set(2.85 + sway, 2.05, 5.85);
       engine.camera.lookAt(0, 0.85, -1.6);
     } else if (phase === 'GARAGE') {
-      attractDist += 8 * dt;
-      highwayManager.update(dt, 8, attractDist);
-      garageYawVel *= Math.exp(-5.5 * dt);
-      garageYaw += (0.42 + garageYawVel) * dt;
-      garagePopScale += (1 - garagePopScale) * (1 - Math.exp(-12 * dt));
+      elapsedTime += rawDt;
+      attractDist += 8 * rawDt;
+      highwayManager.update(rawDt, 8, attractDist);
+      garageYawVel *= Math.exp(-5.5 * rawDt);
+      garageYaw += (0.42 + garageYawVel) * rawDt;
+      garagePopScale += (1 - garagePopScale) * (1 - Math.exp(-12 * rawDt));
       playerCar.rig.group.rotation.y = garageYaw;
       playerCar.rig.group.scale.set(garagePopScale, garagePopScale, garagePopScale);
+      if (playerCar.rig.auraMesh) {
+        const s = 1 + Math.sin(elapsedTime * 4) * 0.06;
+        playerCar.rig.auraMesh.scale.set(0.86 * s, 1, 1.34 * s);
+      }
       if (Math.abs(engine.camera.fov - 46) > 0.1) {
         engine.camera.fov = 46;
         engine.camera.updateProjectionMatrix();
       }
       engine.camera.position.set(2.3, 1.85, 5.75);
       engine.camera.lookAt(1.15, 0.62, 0);
+    } else if (phase === 'COUNTDOWN') {
+      elapsedTime += rawDt;
+      countdownTimer -= rawDt;
+      const progress = 1 - Math.max(0, countdownTimer) / COUNTDOWN_DURATION;
+
+      // Gentle rolling road & spinning wheels during camera sweep
+      highwayManager.update(rawDt, 16, stageZoneStartDist);
+      for (let i = 0; i < playerCar.rig.wheels.length; i++) {
+        playerCar.rig.wheels[i]!.rotation.x -= rawDt * 22;
+      }
+      engine.cameraRig.updateCountdown(progress, 0);
+
+      let label = 'GO!';
+      let isGo = true;
+      if (countdownTimer > 1.85) {
+        label = '3';
+        isGo = false;
+      } else if (countdownTimer > 1.15) {
+        label = '2';
+        isGo = false;
+      } else if (countdownTimer > 0.45) {
+        label = '1';
+        isGo = false;
+      }
+
+      if (label !== lastCountdownLabel) {
+        lastCountdownLabel = label;
+        uiManager.showCountdown(label, isGo);
+        sfx.playCountdown(isGo);
+        if (isGo) haptics.medium();
+      }
+
+      if (countdownTimer <= 0) {
+        uiManager.showCountdown(null);
+        engine.cameraRig.reset();
+        setPhase('PLAYING');
+        if (showTutorialOnNextPlay) {
+          showTutorialOnNextPlay = false;
+          uiManager.showTutorial(saveData.settings.steeringMode, () => {
+            if (!saveData.tutorialSeen) {
+              saveData.tutorialSeen = true;
+              persistSave();
+            }
+          });
+        } else {
+          const st = getActiveStageDef();
+          if (st) {
+            uiManager.showZoneBanner(st.id, st.title.toUpperCase(), `TARGET: ${st.targetDist}m`);
+          } else {
+            uiManager.showZoneBanner(1, 'NEON NIGHT CITY', 'CYAN METROPOLIS • ENDLESS');
+          }
+        }
+      }
     } else if (phase === 'PLAYING') {
+      // 0.3s dramatic slow-motion impact before Game Over modal pops
+      if (crashSlowMoTimer > 0) {
+        crashSlowMoTimer -= rawDt;
+        const slowDt = rawDt * 0.25;
+        elapsedTime += slowDt;
+        playerCar.crashShake = Math.max(0.25, playerCar.crashShake - slowDt * 0.6);
+        vfxManager.update(slowDt, playerCar.x, playerCar.speed * 0.3, 0.3, false, false, 0);
+        engine.cameraRig.update(slowDt, playerCar.x, 0.2, playerCar.driftAngle, false, playerCar.crashShake);
+
+        if (crashSlowMoTimer <= 0) {
+          persistSave();
+          refreshMenuMeta();
+          setPhase('CRASHED');
+        }
+        engine.render();
+        requestAnimationFrame(frame);
+        return;
+      }
+
+      const dt = rawDt;
       elapsedTime += dt;
       const input = inputManager.getState();
       const carStep = playerCar.update(dt, input, elapsedTime);
       const { halfW, halfL } = playerCar.getHalfExtents();
       const currentDist = scoreSystem.getState().distanceMeters;
+      const isInvuln =
+        playerCar.y > 1.05 || playerCar.invulnTimer > 0 || playerCar.megaTurboTimer > 0;
 
       const trafficResult = trafficManager.update(
         dt,
@@ -694,11 +996,18 @@ async function bootstrap(): Promise<void> {
         playerCar.x,
         halfW,
         halfL,
-        currentDist,
-        playerCar.y > 1.05 || playerCar.invulnTimer > 0
+        stageZoneStartDist + currentDist,
+        isInvuln
       );
 
-      let crashedOut = false;
+      if (trafficResult.knockedOutCount > 0) {
+        scoreSystem.addAirTimeBonus(trafficResult.knockedOutCount * 100);
+        closeCallShake = Math.min(0.6, closeCallShake + 0.35);
+        vfxManager.emitSparks(playerCar.x, 0.85, -1.2, 16, 6.8, 0xffd166);
+        sfx.playShieldBreak();
+        haptics.medium();
+      }
+
       if (trafficResult.crashed) {
         if (playerCar.consumeShield()) {
           trafficManager.clearNearPlayer(-28, 12);
@@ -706,189 +1015,205 @@ async function bootstrap(): Promise<void> {
           sfx.playShieldBreak();
           haptics.medium();
         } else {
-          crashedOut = true;
-          playerCar.crashShake = 1.0;
-          closeCallShake = 0;
-          sfx.playCrash();
-          haptics.heavy();
-          persistSave();
-          refreshMenuMeta();
-          setPhase('CRASHED');
+          triggerCrashImpact();
+          engine.render();
+          requestAnimationFrame(frame);
+          return;
         }
       }
 
-      if (!crashedOut) {
-        const pickupResult = pickupManager.update(
-          dt,
-          playerCar.speed,
-          playerCar.x,
-          halfW,
-          halfL,
-          trafficManager.getSafeLaneIndex(),
-          playerCar.magnetTimer > 0
-        );
+      const pickupResult = pickupManager.update(
+        dt,
+        playerCar.speed,
+        playerCar.x,
+        halfW,
+        halfL,
+        trafficManager.getSafeLaneIndex(),
+        playerCar.magnetTimer > 0
+      );
 
-        if (pickupResult.coinsCollected > 0) {
-          sfx.playCoin();
-          haptics.light();
-        }
-        if (pickupResult.nitroCollected > 0) {
-          playerCar.nitro = Math.min(100, playerCar.nitro + pickupResult.nitroCollected * 25);
-          sfx.playNitroBurst();
-          haptics.light();
-        }
-        if (pickupResult.magnetCollected > 0) {
-          playerCar.magnetTimer = Math.max(playerCar.magnetTimer, 10);
-          sfx.playPowerup();
-          haptics.medium();
-        }
-        if (pickupResult.shieldCollected > 0) {
-          playerCar.hasShield = true;
-          sfx.playPowerup();
-          haptics.medium();
-        }
-        if (pickupResult.rampHit && playerCar.triggerJump()) {
-          scoreSystem.addAirTimeBonus(150);
-          sfx.playJump();
-          haptics.medium();
-          uiManager.showAirTimeToast(150);
-        }
-        if (trafficResult.hornTriggered) {
-          sfx.playHorn();
-        }
-        if (trafficResult.nearMissCount > 0) {
-          playerCar.nitro = Math.min(100, playerCar.nitro + trafficResult.nearMissCount * 10);
-          closeCallShake = Math.min(0.45, 0.22 + trafficResult.closeCallCombo * 0.05);
-          vfxManager.emitSparks(playerCar.x, 0.55, 0.6, 8, 5.2, 0x00f0ff);
-          sfx.playWhoosh(trafficResult.closeCallCombo);
-          haptics.light();
-          uiManager.showCloseCallToast(trafficResult.closeCallCombo, trafficResult.nearMissCount);
-        }
-        if (carStep.nitroJustStarted) {
-          vfxManager.emitSparks(playerCar.x, 0.4, 2.0, 10, 4.5, 0x00f0ff);
-          sfx.playNitroBurst();
-          haptics.medium();
-        }
-
-        if (closeCallShake > 0) {
-          closeCallShake = Math.max(0, closeCallShake - dt * 1.9);
-        }
-
-        scoreSystem.update(
-          carStep.distanceDelta,
-          carStep.isDrifting,
-          carStep.isNitroActive,
+      if (pickupResult.coinsCollected > 0) {
+        sfx.playCoin();
+        haptics.light();
+      }
+      if (pickupResult.nitroCollected > 0) {
+        playerCar.nitro = Math.min(100, playerCar.nitro + pickupResult.nitroCollected * 25);
+        sfx.playNitroBurst();
+        haptics.light();
+      }
+      if (pickupResult.magnetCollected > 0) {
+        playerCar.magnetTimer = Math.max(playerCar.magnetTimer, 10);
+        sfx.playPowerup();
+        haptics.medium();
+      }
+      if (pickupResult.shieldCollected > 0) {
+        playerCar.hasShield = true;
+        sfx.playPowerup();
+        haptics.medium();
+      }
+      if (pickupResult.megaTurboCollected > 0) {
+        playerCar.activateMegaTurbo(PHYSICS.megaTurboDuration);
+        closeCallShake = 0.45;
+        vfxManager.emitSparks(playerCar.x, 0.8, 0.5, 18, 6.5, 0xffd166);
+        sfx.playMegaTurbo();
+        haptics.heavy();
+      }
+      if (pickupResult.rampHit && playerCar.triggerJump()) {
+        scoreSystem.addAirTimeBonus(150);
+        sfx.playJump();
+        haptics.medium();
+        uiManager.showAirTimeToast(150);
+      }
+      if (trafficResult.hornTriggered) {
+        sfx.playHorn();
+      }
+      if (trafficResult.nearMissCount > 0) {
+        const bonusCr = Math.min(25, trafficResult.closeCallCombo * 5) * trafficResult.nearMissCount;
+        scoreSystem.addBonusCoins(bonusCr);
+        playerCar.nitro = Math.min(100, playerCar.nitro + trafficResult.nearMissCount * 10);
+        closeCallShake = Math.min(0.48, 0.24 + trafficResult.closeCallCombo * 0.05);
+        vfxManager.emitSparks(playerCar.x, 0.55, 0.6, 10, 5.5, 0x00f0ff);
+        sfx.playNearMiss(trafficResult.closeCallCombo);
+        sfx.playWhoosh(trafficResult.closeCallCombo);
+        haptics.light();
+        uiManager.showCloseCallToast(
+          trafficResult.closeCallCombo,
           trafficResult.nearMissCount,
-          pickupResult.coinsCollected,
-          dt,
-          trafficResult.closeCallCombo
+          bonusCr
         );
-
-        const missionUpdate = missionManager.recordProgress({
-          distance: carStep.distanceDelta,
-          coins: pickupResult.coinsCollected,
-          closeCalls: trafficResult.nearMissCount,
-          driftMeters: carStep.isDrifting ? carStep.distanceDelta : 0,
-          nitroUses: carStep.nitroJustStarted ? 1 : 0,
-        });
-
-        if (missionUpdate.completed.length > 0) {
-          const totalAfterReward = scoreSystem.getState().totalCoins + missionUpdate.rewardTotal;
-          scoreSystem.setTotalCoins(totalAfterReward);
-          for (const doneMission of missionUpdate.completed) {
-            completedMissionsThisRun.push(doneMission);
-          }
-          uiManager.showMissionToast(
-            missionUpdate.completed[0]!.title,
-            missionUpdate.rewardTotal
-          );
-          sfx.playPowerup();
-          haptics.medium();
-          persistSave();
-        }
-
-        const updatedState = scoreSystem.getState();
-        const zone = highwayManager.update(dt, playerCar.speed, updatedState.distanceMeters);
-        currentZoneId = zone.zoneId;
-        currentZoneName = zone.zoneName;
-        if (zone.zoneChanged) {
-          audioManager.setZoneMood(zone.zoneId);
-          uiManager.showZoneBanner(zone.zoneIndex, zone.zoneName, zone.zoneSubtitle);
-          sfx.playPowerup();
-          haptics.light();
-        }
-
-        // InstancedMesh Rain, Speed Lines & Neon Sparks
-        vfxManager.update(
-          dt,
-          playerCar.x,
-          playerCar.speed,
-          carStep.speedRatio,
-          carStep.isNitroActive,
-          carStep.isDrifting,
-          zone.rainIntensity
-        );
-
-        // Final Cyber Boss Interceptor Chase (Zone 5: 3200–4000m)
-        const bossResult = bossManager.update(
-          dt,
-          zone.bossActive,
-          playerCar.x,
-          playerCar.y > 1.05 || playerCar.invulnTimer > 0
-        );
-        uiManager.setBossAlert(bossResult.active, bossResult.warningLane, bossResult.firing);
-        if (bossResult.dodged) {
-          scoreSystem.addAirTimeBonus(bossResult.bonusPoints);
-          playerCar.nitro = Math.min(100, playerCar.nitro + 18);
-          vfxManager.emitSparks(playerCar.x, 0.7, 0.4, 10, 5.0, 0xffd166);
-          uiManager.showBossDodgeToast(bossResult.bonusPoints);
-          sfx.playPowerup();
-          haptics.medium();
-        }
-        if (bossResult.hitPlayer) {
-          if (playerCar.consumeShield()) {
-            closeCallShake = 0.65;
-            vfxManager.emitSparks(playerCar.x, 0.8, 0.5, 14, 6.0, 0x00f0ff);
-            sfx.playShieldBreak();
-            haptics.medium();
-          } else {
-            playerCar.crashShake = 1.0;
-            closeCallShake = 0;
-            sfx.playCrash();
-            haptics.heavy();
-            uiManager.setBossAlert(false);
-            persistSave();
-            refreshMenuMeta();
-            setPhase('CRASHED');
-          }
-        }
-
-        const combinedShake =
-          playerCar.crashShake > closeCallShake ? playerCar.crashShake : closeCallShake;
-        engine.cameraRig.update(
-          dt,
-          playerCar.x,
-          carStep.speedRatio,
-          carStep.driftAngle,
-          carStep.isNitroActive,
-          combinedShake,
-          playerCar.y
-        );
-        sfx.updateEngine(carStep.speedRatio, carStep.isDrifting, carStep.isNitroActive);
-
-        snapshot.speedKmh = carStep.speedKmh;
-        snapshot.nitro = playerCar.nitro;
-        snapshot.isNitroActive = carStep.isNitroActive;
-        snapshot.isDrifting = carStep.isDrifting;
-        snapshot.isBraking = carStep.isBraking;
-        syncSnapshotFromState();
-        uiManager.updateHud(snapshot);
       }
+      if (carStep.nitroJustStarted) {
+        vfxManager.emitSparks(playerCar.x, 0.4, 2.0, 10, 4.5, 0x00f0ff);
+        closeCallShake = Math.max(closeCallShake, 0.16);
+        sfx.playNitroBurst();
+        haptics.medium();
+      }
+
+      if (carStep.isDrifting) {
+        driftMetersRun += carStep.distanceDelta;
+      }
+
+      if (closeCallShake > 0) {
+        closeCallShake = Math.max(0, closeCallShake - dt * 1.9);
+      }
+
+      scoreSystem.update(
+        carStep.distanceDelta,
+        carStep.isDrifting,
+        carStep.isNitroActive,
+        trafficResult.nearMissCount,
+        pickupResult.coinsCollected,
+        dt,
+        trafficResult.closeCallCombo
+      );
+
+      const missionUpdate = missionManager.recordProgress({
+        distance: carStep.distanceDelta,
+        coins: pickupResult.coinsCollected,
+        closeCalls: trafficResult.nearMissCount,
+        driftMeters: carStep.isDrifting ? carStep.distanceDelta : 0,
+        nitroUses: carStep.nitroJustStarted ? 1 : 0,
+      });
+
+      if (missionUpdate.completed.length > 0) {
+        const totalAfterReward = scoreSystem.getState().totalCoins + missionUpdate.rewardTotal;
+        scoreSystem.setTotalCoins(totalAfterReward);
+        for (const doneMission of missionUpdate.completed) {
+          completedMissionsThisRun.push(doneMission);
+        }
+        uiManager.showMissionToast(missionUpdate.completed[0]!.title, missionUpdate.rewardTotal);
+        sfx.playPowerup();
+        haptics.medium();
+        persistSave();
+      }
+
+      const updatedState = scoreSystem.getState();
+      const zone = highwayManager.update(
+        dt,
+        playerCar.speed,
+        stageZoneStartDist + updatedState.distanceMeters
+      );
+      currentZoneId = zone.zoneId;
+      currentZoneName = zone.zoneName;
+      if (zone.zoneChanged && activeStageId === null) {
+        audioManager.setZoneMood(zone.zoneId);
+        uiManager.showZoneBanner(zone.zoneIndex, zone.zoneName, zone.zoneSubtitle);
+        sfx.playPowerup();
+        haptics.light();
+      }
+
+      vfxManager.update(
+        dt,
+        playerCar.x,
+        playerCar.speed,
+        carStep.speedRatio,
+        carStep.isNitroActive,
+        carStep.isDrifting,
+        zone.rainIntensity,
+        carStep.isMegaTurbo
+      );
+
+      // Final Cyber Boss Interceptor Chase (Zone 5 / Stage 5)
+      const bossResult = bossManager.update(dt, zone.bossActive, playerCar.x, isInvuln);
+      uiManager.setBossAlert(bossResult.active, bossResult.warningLane, bossResult.firing);
+      if (bossResult.dodged) {
+        bossDodgesRun += 1;
+        scoreSystem.addAirTimeBonus(bossResult.bonusPoints);
+        playerCar.nitro = Math.min(100, playerCar.nitro + 18);
+        vfxManager.emitSparks(playerCar.x, 0.7, 0.4, 10, 5.0, 0xffd166);
+        uiManager.showBossDodgeToast(bossResult.bonusPoints);
+        sfx.playPowerup();
+        haptics.medium();
+      }
+      if (bossResult.hitPlayer) {
+        if (playerCar.consumeShield()) {
+          closeCallShake = 0.65;
+          vfxManager.emitSparks(playerCar.x, 0.8, 0.5, 14, 6.0, 0x00f0ff);
+          sfx.playShieldBreak();
+          haptics.medium();
+        } else {
+          triggerCrashImpact();
+          engine.render();
+          requestAnimationFrame(frame);
+          return;
+        }
+      }
+
+      // Check Stage Clear condition!
+      const activeStage = getActiveStageDef();
+      if (activeStage && updatedState.distanceMeters >= activeStage.targetDist) {
+        completeActiveStage(activeStage);
+        engine.render();
+        requestAnimationFrame(frame);
+        return;
+      }
+
+      const combinedShake =
+        playerCar.crashShake > closeCallShake ? playerCar.crashShake : closeCallShake;
+      engine.cameraRig.update(
+        dt,
+        playerCar.x,
+        carStep.speedRatio,
+        carStep.driftAngle,
+        carStep.isNitroActive,
+        combinedShake,
+        playerCar.y,
+        carStep.isMegaTurbo
+      );
+      sfx.updateEngine(carStep.speedRatio, carStep.isDrifting, carStep.isNitroActive);
+
+      snapshot.speedKmh = carStep.speedKmh;
+      snapshot.nitro = playerCar.nitro;
+      snapshot.isNitroActive = carStep.isNitroActive;
+      snapshot.isDrifting = carStep.isDrifting;
+      snapshot.isBraking = carStep.isBraking;
+      syncSnapshotFromState();
+      uiManager.updateHud(snapshot);
     } else if (phase === 'CRASHED') {
       if (playerCar.crashShake > 0) {
-        playerCar.crashShake = Math.max(0, playerCar.crashShake - dt * 2.2);
+        playerCar.crashShake = Math.max(0, playerCar.crashShake - rawDt * 2.2);
       }
-      engine.cameraRig.update(dt, playerCar.x, 0, playerCar.driftAngle, false, playerCar.crashShake);
+      engine.cameraRig.update(rawDt, playerCar.x, 0, playerCar.driftAngle, false, playerCar.crashShake);
     }
 
     engine.render();
