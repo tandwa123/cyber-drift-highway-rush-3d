@@ -4,6 +4,7 @@ import type { MissionDef } from '../config/missions';
 import type { GamePhase, RunSnapshot } from '../game/GameState';
 import type { MissionSlotState } from '../game/MissionManager';
 import type { GameSettings } from '../services/StorageService';
+import { ControlTutorial } from './ControlTutorial';
 import { GameOverModal } from './GameOverModal';
 import { GarageScreen, type GarageViewState } from './GarageScreen';
 import { HudOverlay } from './HudOverlay';
@@ -37,13 +38,14 @@ export interface UIManagerCallbacks {
 
 /**
  * Coordinates MainMenu, GarageScreen, SettingsModal, HudOverlay,
- * Pause overlay, and GameOverModal based on GamePhase.
+ * ControlTutorial, Pause overlay, and GameOverModal based on GamePhase.
  */
 export class UIManager {
   private readonly mainMenu: MainMenu;
   private readonly garage: GarageScreen;
   private readonly settingsModal: SettingsModal;
   private readonly hud: HudOverlay;
+  private readonly tutorial: ControlTutorial;
   private readonly gameOver: GameOverModal;
   private readonly pauseRoot: HTMLDivElement;
   private readonly muteBtn: HTMLButtonElement;
@@ -81,6 +83,7 @@ export class UIManager {
     });
 
     this.hud = new HudOverlay(container, callbacks.onPause, callbacks.onToggleCamera);
+    this.tutorial = new ControlTutorial(container);
 
     this.gameOver = new GameOverModal(container, {
       onRevive: callbacks.onRevive,
@@ -168,6 +171,14 @@ export class UIManager {
     this.settingsModal.hide();
   }
 
+  public showTutorial(mode: SteeringMode, onDismiss?: () => void): void {
+    this.tutorial.show(mode, onDismiss);
+  }
+
+  public hideTutorial(): void {
+    this.tutorial.hide(false);
+  }
+
   public setPhase(
     phase: GamePhase,
     snapshot?: RunSnapshot,
@@ -178,6 +189,10 @@ export class UIManager {
     this.garage.setVisible(phase === 'GARAGE');
     this.hud.setVisible(phase === 'PLAYING' || phase === 'PAUSED');
     this.pauseRoot.classList.toggle('hidden', phase !== 'PAUSED');
+
+    if (phase !== 'PLAYING') {
+      this.tutorial.hide(false);
+    }
 
     if (phase !== 'MENU' && phase !== 'PAUSED') {
       this.settingsModal.hide();
@@ -230,6 +245,7 @@ export class UIManager {
     this.garage.dispose();
     this.settingsModal.dispose();
     this.hud.dispose();
+    this.tutorial.dispose();
     this.gameOver.dispose();
     this.pauseRoot.remove();
   }

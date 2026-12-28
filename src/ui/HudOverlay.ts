@@ -18,6 +18,7 @@ export class HudOverlay {
   private readonly magnetPillEl: HTMLDivElement;
   private readonly shieldPillEl: HTMLDivElement;
   private readonly coinsEl: HTMLDivElement;
+  private readonly speedPillEl: HTMLDivElement;
   private readonly speedEl: HTMLDivElement;
   private readonly fpsEl: HTMLDivElement;
   private readonly driftBadgeEl: HTMLDivElement;
@@ -33,6 +34,7 @@ export class HudOverlay {
   private lastSpeed = -1;
   private lastNitro = -1;
   private lastNitroActive = false;
+  private lastBraking = false;
   private lastCoins = -1;
   private lastFps = -1;
   private lastDriftCombo = -1;
@@ -130,11 +132,11 @@ export class HudOverlay {
     this.coinsEl.textContent = '0 CR';
     coinsPill.appendChild(this.coinsEl);
 
-    const speedPill = document.createElement('div');
-    speedPill.className = 'hud-pill hud-speed';
+    this.speedPillEl = document.createElement('div');
+    this.speedPillEl.className = 'hud-pill hud-speed';
     this.speedEl = document.createElement('div');
     this.speedEl.innerHTML = '0<span>KM/H</span>';
-    speedPill.appendChild(this.speedEl);
+    this.speedPillEl.appendChild(this.speedEl);
 
     const fpsPill = document.createElement('div');
     fpsPill.className = 'hud-pill hud-fps';
@@ -142,7 +144,7 @@ export class HudOverlay {
     this.fpsEl.textContent = '60 FPS';
     fpsPill.appendChild(this.fpsEl);
 
-    rightCluster.append(coinsPill, speedPill, fpsPill);
+    rightCluster.append(coinsPill, this.speedPillEl, fpsPill);
 
     topBar.append(leftCluster, centerCluster, rightCluster);
 
@@ -212,6 +214,11 @@ export class HudOverlay {
     if (snapshot.isNitroActive !== this.lastNitroActive) {
       this.lastNitroActive = snapshot.isNitroActive;
       this.nitroWrapEl.classList.toggle('active', snapshot.isNitroActive);
+    }
+
+    if (snapshot.isBraking !== this.lastBraking) {
+      this.lastBraking = snapshot.isBraking;
+      this.speedPillEl.classList.toggle('braking', snapshot.isBraking);
     }
 
     const coins = Math.floor(snapshot.coinsRun);

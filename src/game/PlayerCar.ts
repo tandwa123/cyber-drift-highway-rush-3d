@@ -51,6 +51,7 @@ export interface PlayerCarStep {
   speedRatio: number;
   isDrifting: boolean;
   isNitroActive: boolean;
+  isBraking: boolean;
   driftAngle: number;
   nitroJustStarted: boolean;
 }
@@ -66,6 +67,7 @@ export class PlayerCar {
   nitro = 50;
   isNitroActive = false;
   isDrifting = false;
+  isBraking = false;
   driftAngle = 0;
   crashShake = 0;
 
@@ -100,6 +102,7 @@ export class PlayerCar {
     speedRatio: 0,
     isDrifting: false,
     isNitroActive: false,
+    isBraking: false,
     driftAngle: 0,
     nitroJustStarted: false,
   };
@@ -206,6 +209,7 @@ export class PlayerCar {
     this.nitro = 50;
     this.isNitroActive = false;
     this.isDrifting = false;
+    this.isBraking = false;
     this.driftAngle = 0;
     this.crashShake = 0;
 
@@ -253,9 +257,10 @@ export class PlayerCar {
       this.invulnTimer = Math.max(0, this.invulnTimer - clampedDt);
     }
 
-    // Nitro activation & drain (scaled by car nitro stat)
+    // Brake & Nitro activation (braking takes priority so dodging tight traffic feels crisp)
+    this.isBraking = input.brake;
     const wasNitroActive = this.isNitroActive;
-    if (input.nitro) {
+    if (input.nitro && !this.isBraking) {
       if (wasNitroActive && this.nitro > 0) {
         this.isNitroActive = true;
       } else if (!wasNitroActive && this.nitro >= PHYSICS.nitroMinThreshold) {
@@ -287,20 +292,25 @@ export class PlayerCar {
       this.nitro = Math.min(100, this.nitro + chargeRate * clampedDt);
     }
 
-    // Forward speed progression (scaled by car top speed stat)
+    // Forward speed progression (scaled by car top speed stat & Brake input)
     const maxNormal = PHYSICS.maxNormalSpeed * this._maxSpeedMult;
-    const targetSpeed = this.isNitroActive ? maxNormal * PHYSICS.nitroMultiplier : maxNormal;
+    const targetSpeed = this.isBraking
+      ? PHYSICS.minBrakeSpeed
+      : this.isNitroActive
+        ? maxNormal * PHYSICS.nitroMultiplier
+        : maxNormal;
 
-    const isSlowing = this.speed > targetSpeed + 0.6;
+    const isSlowing = this.isBraking || this.speed > targetSpeed + 0.6;
     if (this.speed < targetSpeed) {
       const accelRate = this.isNitroActive ? PHYSICS.acceleration * 2.4 : PHYSICS.acceleration;
       this.speed = Math.min(targetSpeed, this.speed + accelRate * clampedDt);
     } else if (this.speed > targetSpeed) {
-      this.speed = Math.max(targetSpeed, this.speed - PHYSICS.acceleration * 1.4 * clampedDt);
+      const decelRate = this.isBraking ? PHYSICS.brakeDecel : PHYSICS.acceleration * 1.4;
+      this.speed = Math.max(targetSpeed, this.speed - decelRate * clampedDt);
     }
 
-    // Smooth lateral steering with handling stat & drift responsiveness boost
-    const steerBoost = this.isDrifting ? PHYSICS.driftSteerBoost : 1.0;
+    // Smooth lateral steering with handling stat, drift & slight brake-turn agility boost
+    const steerBoost = this.isDrifting ? PHYSICS.driftSteerBoost : this.isBraking ? 1.12 : 1.0;
     const targetLatVel = steerInput * PHYSICS.steerSpeed * this._steerMult * steerBoost;
     const latAlpha = 1 - Math.exp(-PHYSICS.lateralDamping * clampedDt);
     this._lateralVel += (targetLatVel - this._lateralVel) * latAlpha;
@@ -328,7 +338,7 @@ export class PlayerCar {
     }
     this.rig.group.position.y = this.y;
 
-    // Drift angle, body roll, body yaw, and jump pitch
+    // Drift angle, body roll, body yaw, and jump/brake pitch
     const targetDriftAngle = this.isDrifting ? -steerInput * 0.34 : 0;
     const driftAlpha = 1 - Math.exp(-12 * clampedDt);
     this.driftAngle += (targetDriftAngle - this.driftAngle) * driftAlpha;
@@ -341,7 +351,11 @@ export class PlayerCar {
 
     const targetPitch = this.isAirborne
       ? Math.max(-0.18, Math.min(0.28, this.verticalVel * 0.022))
-      : 0;
+      : this.isBraking
+        ? -0.045
+        : this.isNitroActive
+          ? 0.025
+          : 0;
     this._pitchAngle += (targetPitch - this._pitchAngle) * bodyAlpha;
 
     this.rig.bodyGroup.rotation.x = this._pitchAngle;
@@ -360,9 +374,12 @@ export class PlayerCar {
       this.rig.frontWheels[i]!.rotation.y = this._frontWheelSteer;
     }
 
-    // Pulse LED brake lights brighter on drift or deceleration
-    const targetBrakeIntensity =
-      this.isDrifting || isSlowing ? 4.2 + Math.sin(elapsedTime * 18) * 0.65 : 1.5;
+    // Pulse LED brake lights brightest while actively braking or drifting
+    const targetBrakeIntensity = this.isBraking
+      ? 5.6
+      : this.isDrifting || isSlowing
+        ? 4.2 + Math.sin(elapsedTime * 18) * 0.65
+        : 1.5;
     this._brakeIntensity += (targetBrakeIntensity - this._brakeIntensity) * bodyAlpha;
     this.rig.brakeLightMat.emissiveIntensity = this._brakeIntensity;
 
@@ -395,7 +412,8 @@ export class PlayerCar {
 
     // Update & emit rear tire skid marks + tire smoke puffs (grounded only)
     const hardTurn = Math.abs(this._lateralVel) > 13.5 && this.speed > 56;
-    const tireSlipActive = !this.isAirborne && (this.isDrifting || hardTurn);
+    const hardBrake = this.isBraking && this.speed > 32;
+    const tireSlipActive = !this.isAirborne && (this.isDrifting || hardTurn || hardBrake);
     this.updateSkidMarks(clampedDt, tireSlipActive);
     this.updateTireSmoke(clampedDt, tireSlipActive);
 
@@ -411,6 +429,7 @@ export class PlayerCar {
     this._stepResult.speedRatio = speedRatio;
     this._stepResult.isDrifting = this.isDrifting;
     this._stepResult.isNitroActive = this.isNitroActive;
+    this._stepResult.isBraking = this.isBraking;
     this._stepResult.driftAngle = this.driftAngle;
     this._stepResult.nitroJustStarted = nitroJustStarted;
     return this._stepResult;

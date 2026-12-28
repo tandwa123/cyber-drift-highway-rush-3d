@@ -84,7 +84,8 @@ export class MainMenu {
 
     const controlsSummary = document.createElement('div');
     controlsSummary.className = 'controls-summary';
-    controlsSummary.textContent = 'A/D or ◀/▶ Steer • Shift Drift • Space/W Nitro • C Camera';
+    controlsSummary.textContent =
+      'Mobile: ◀/▶ Slide (Left) • ⚡Nitro / ↺Drift / ■Brake (Right)  |  PC: A/D • Shift • Space • S';
 
     const actionRow = document.createElement('div');
     actionRow.className = 'action-row';

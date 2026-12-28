@@ -2,6 +2,7 @@ export interface KeyboardInputSnapshot {
   steer: number;
   drift: boolean;
   nitro: boolean;
+  brake: boolean;
 }
 
 const PREVENT_DEFAULT_CODES = new Set<string>([
@@ -13,7 +14,7 @@ const PREVENT_DEFAULT_CODES = new Set<string>([
 ]);
 
 /**
- * Handles desktop keyboard controls for steering, drifting, nitro, and pause.
+ * Handles desktop keyboard controls for steering, drifting, nitro, brake, and pause.
  */
 export class KeyboardControls {
   private readonly heldKeys = new Set<string>();
@@ -21,6 +22,7 @@ export class KeyboardControls {
     steer: 0,
     drift: false,
     nitro: false,
+    brake: false,
   };
   private gameplayActive = false;
   private onPauseToggle: (() => void) | null;
@@ -54,6 +56,7 @@ export class KeyboardControls {
     this.snapshot.steer = 0;
     this.snapshot.drift = false;
     this.snapshot.nitro = false;
+    this.snapshot.brake = false;
   }
 
   public getInput(): KeyboardInputSnapshot {
@@ -66,7 +69,8 @@ export class KeyboardControls {
       this.heldKeys.has('ArrowUp');
     this.snapshot.drift =
       this.heldKeys.has('ShiftLeft') ||
-      this.heldKeys.has('ShiftRight') ||
+      this.heldKeys.has('ShiftRight');
+    this.snapshot.brake =
       this.heldKeys.has('KeyS') ||
       this.heldKeys.has('ArrowDown');
     return this.snapshot;

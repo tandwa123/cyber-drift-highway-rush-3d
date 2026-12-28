@@ -94,6 +94,7 @@ async function bootstrap(): Promise<void> {
   let currentFps = 60;
   let currentZoneId = 'sunset';
   let currentZoneName = 'SUNSET GOLDEN HIGHWAY';
+  let showTutorialOnNextPlay = !saveData.tutorialSeen;
   const completedMissionsThisRun: MissionDef[] = [];
 
   const applySelectedCarToPlayer = (carId: CarId): void => {
@@ -123,6 +124,7 @@ async function bootstrap(): Promise<void> {
     nitro: 50,
     isNitroActive: false,
     isDrifting: false,
+    isBraking: false,
     driftCombo: 1,
     closeCallCombo: 0,
     coinsRun: 0,
@@ -241,7 +243,17 @@ async function bootstrap(): Promise<void> {
     snapshot.nitro = playerCar.nitro;
     snapshot.isNitroActive = false;
     snapshot.isDrifting = false;
+    snapshot.isBraking = false;
     setPhase('PLAYING');
+    if (showTutorialOnNextPlay) {
+      showTutorialOnNextPlay = false;
+      uiManager.showTutorial(saveData.settings.steeringMode, () => {
+        if (!saveData.tutorialSeen) {
+          saveData.tutorialSeen = true;
+          persistSave();
+        }
+      });
+    }
     uiManager.updateHud(snapshot);
   };
 
@@ -271,6 +283,10 @@ async function bootstrap(): Promise<void> {
     unlockAudio();
     sfx.playClick();
     setPhase('PLAYING');
+    if (showTutorialOnNextPlay) {
+      showTutorialOnNextPlay = false;
+      uiManager.showTutorial(saveData.settings.steeringMode);
+    }
   };
 
   const togglePause = (): void => {
@@ -374,6 +390,7 @@ async function bootstrap(): Promise<void> {
     }
     saveData.settings.steeringMode = mode;
     inputManager.setSteeringMode(mode);
+    showTutorialOnNextPlay = true;
     persistSave();
   };
 
@@ -701,6 +718,7 @@ async function bootstrap(): Promise<void> {
         snapshot.nitro = playerCar.nitro;
         snapshot.isNitroActive = carStep.isNitroActive;
         snapshot.isDrifting = carStep.isDrifting;
+        snapshot.isBraking = carStep.isBraking;
         syncSnapshotFromState();
         uiManager.updateHud(snapshot);
       }

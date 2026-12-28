@@ -11,12 +11,13 @@ export class InputManager {
   private readonly keyboard: KeyboardControls;
   private readonly touch: TouchControls;
   private readonly gyro: GyroControls;
-  private steeringMode: SteeringMode = 'touch';
+  private steeringMode: SteeringMode = 'two-thumb';
   private gameplayActive = false;
   private readonly state: InputState = {
     steer: 0,
     drift: false,
     nitro: false,
+    brake: false,
   };
 
   constructor(uiRoot: HTMLElement, onPauseToggle?: () => void) {
@@ -35,7 +36,7 @@ export class InputManager {
 
   public setSteeringMode(mode: SteeringMode): void {
     this.steeringMode = mode;
-    this.touch.setSteerButtonsVisible(mode === 'touch');
+    this.touch.setSteeringMode(mode);
     this.gyro.setEnabled(this.gameplayActive && mode === 'gyro');
   }
 
@@ -55,7 +56,7 @@ export class InputManager {
     this.gameplayActive = active;
     this.keyboard.setGameplayActive(active);
     this.touch.setVisible(active);
-    this.touch.setSteerButtonsVisible(this.steeringMode === 'touch');
+    this.touch.setSteeringMode(this.steeringMode);
     this.gyro.setEnabled(active && this.steeringMode === 'gyro');
   }
 
@@ -66,6 +67,7 @@ export class InputManager {
     this.state.steer = 0;
     this.state.drift = false;
     this.state.nitro = false;
+    this.state.brake = false;
   }
 
   public getState(): InputState {
@@ -76,6 +78,7 @@ export class InputManager {
     this.state.steer = combinedSteer < -1 ? -1 : combinedSteer > 1 ? 1 : combinedSteer;
     this.state.drift = kb.drift || tc.drift;
     this.state.nitro = kb.nitro || tc.nitro;
+    this.state.brake = kb.brake || tc.brake;
     return this.state;
   }
 

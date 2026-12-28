@@ -30,6 +30,7 @@ export interface SaveData {
   carUnderglows: Record<CarId, number>;
   missions: SavedMissionSlot[];
   settings: GameSettings;
+  tutorialSeen: boolean;
 }
 
 const SAVE_KEY = 'cyberdrift_save_v2';
@@ -61,7 +62,9 @@ function parseQuality(value: unknown, fallback: QualityPreset): QualityPreset {
 }
 
 function parseSteeringMode(value: unknown, fallback: SteeringMode): SteeringMode {
-  return value === 'touch' || value === 'gyro' ? value : fallback;
+  if (value === 'touch' || value === 'two-thumb') return 'two-thumb';
+  if (value === 'swipe' || value === 'split-edge' || value === 'gyro') return value;
+  return fallback;
 }
 
 export function createDefaultSaveData(): SaveData {
@@ -88,9 +91,10 @@ export function createDefaultSaveData(): SaveData {
     settings: {
       sfxVolume: 0.85,
       musicVolume: 0.55,
-      steeringMode: 'touch',
+      steeringMode: 'two-thumb',
       haptics: true,
     },
+    tutorialSeen: false,
   };
 }
 
@@ -201,12 +205,13 @@ export class StorageService {
       settings: {
         sfxVolume: clampUnit(raw.settings?.sfxVolume, defaults.settings.sfxVolume),
         musicVolume: clampUnit(raw.settings?.musicVolume, defaults.settings.musicVolume),
-        steeringMode: parseSteeringMode(raw.settings?.steeringMode, 'touch'),
+        steeringMode: parseSteeringMode(raw.settings?.steeringMode, 'two-thumb'),
         haptics:
           typeof raw.settings?.haptics === 'boolean'
             ? raw.settings.haptics
             : defaults.settings.haptics,
       },
+      tutorialSeen: typeof raw.tutorialSeen === 'boolean' ? raw.tutorialSeen : false,
     };
   }
 

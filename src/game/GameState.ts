@@ -7,6 +7,7 @@ export interface InputState {
   steer: number;
   drift: boolean;
   nitro: boolean;
+  brake: boolean;
 }
 
 export interface RunSnapshot {
@@ -18,6 +19,7 @@ export interface RunSnapshot {
   nitro: number;
   isNitroActive: boolean;
   isDrifting: boolean;
+  isBraking: boolean;
   driftCombo: number;
   closeCallCombo: number;
   coinsRun: number;

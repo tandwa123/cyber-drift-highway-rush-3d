@@ -20,15 +20,14 @@ export class SettingsModal {
   private readonly musicValEl: HTMLSpanElement;
   private readonly sfxSlider: HTMLInputElement;
   private readonly sfxValEl: HTMLSpanElement;
-  private readonly touchBtn: HTMLButtonElement;
-  private readonly gyroBtn: HTMLButtonElement;
+  private readonly steeringButtons = new Map<SteeringMode, HTMLButtonElement>();
   private readonly qualityButtons = new Map<QualityPreset, HTMLButtonElement>();
   private readonly hapticsOnBtn: HTMLButtonElement;
   private readonly hapticsOffBtn: HTMLButtonElement;
 
   constructor(container: HTMLElement, callbacks: SettingsModalCallbacks) {
     this.root = document.createElement('div');
-    this.root.className = 'overlay-backdrop hidden';
+    this.root.className = 'overlay-backdrop settings-backdrop hidden';
 
     const card = document.createElement('div');
     card.className = 'cyber-card settings-card';
@@ -58,22 +57,27 @@ export class SettingsModal {
 
     // Steering Mode
     const steerRow = document.createElement('div');
-    steerRow.className = 'setting-row';
+    steerRow.className = 'setting-row setting-row-wrap';
     const steerLabel = document.createElement('span');
     steerLabel.className = 'setting-label';
     steerLabel.textContent = 'STEERING';
     const steerBtns = document.createElement('div');
-    steerBtns.className = 'setting-pills';
+    steerBtns.className = 'setting-pills setting-pills-wrap';
 
-    this.touchBtn = this.createPill('TOUCH', () => {
-      this.setSteeringMode('touch');
-      callbacks.onSteeringModeChange('touch');
-    });
-    this.gyroBtn = this.createPill('GYRO', () => {
-      this.setSteeringMode('gyro');
-      callbacks.onSteeringModeChange('gyro');
-    });
-    steerBtns.append(this.touchBtn, this.gyroBtn);
+    const steeringOptions: ReadonlyArray<{ mode: SteeringMode; label: string }> = [
+      { mode: 'two-thumb', label: '2-THUMB' },
+      { mode: 'swipe', label: 'SWIPE' },
+      { mode: 'split-edge', label: 'SPLIT' },
+      { mode: 'gyro', label: 'GYRO' },
+    ];
+    for (const opt of steeringOptions) {
+      const btn = this.createPill(opt.label, () => {
+        this.setSteeringMode(opt.mode);
+        callbacks.onSteeringModeChange(opt.mode);
+      });
+      this.steeringButtons.set(opt.mode, btn);
+      steerBtns.appendChild(btn);
+    }
     steerRow.append(steerLabel, steerBtns);
 
     // Graphics Quality
@@ -158,8 +162,9 @@ export class SettingsModal {
   }
 
   public setSteeringMode(mode: SteeringMode): void {
-    this.touchBtn.classList.toggle('active', mode === 'touch');
-    this.gyroBtn.classList.toggle('active', mode === 'gyro');
+    this.steeringButtons.forEach((btn, key) => {
+      btn.classList.toggle('active', key === mode);
+    });
   }
 
   public setQuality(preset: QualityPreset): void {

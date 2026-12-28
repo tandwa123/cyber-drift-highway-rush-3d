@@ -11,7 +11,7 @@ export const DESPAWN_Z = 28;
 
 export type QualityPreset = 'low' | 'medium' | 'high';
 export type CameraMode = 'chase' | 'hood';
-export type SteeringMode = 'touch' | 'gyro';
+export type SteeringMode = 'two-thumb' | 'swipe' | 'split-edge' | 'gyro';
 
 export const QUALITY_DPR: Record<QualityPreset, number> = {
   low: 1.0,
@@ -22,6 +22,8 @@ export const QUALITY_DPR: Record<QualityPreset, number> = {
 export const PHYSICS = {
   baseSpeed: 44,
   maxNormalSpeed: 72,
+  minBrakeSpeed: 18,
+  brakeDecel: 52,
   nitroMultiplier: 1.4,
   acceleration: 16,
   steerSpeed: 22,
