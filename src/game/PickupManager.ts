@@ -8,11 +8,11 @@ import {
 } from '../config/constants';
 import { ObjectPool } from '../engine/ObjectPool';
 import {
-  createCoinMesh,
   createJumpRampMesh,
   createMagnetMesh,
   createNitroCellMesh,
   createShieldMesh,
+  getCoinInstancedAssets,
 } from '../engine/ProceduralMeshes';
 
 interface PickupItem {
@@ -21,6 +21,14 @@ interface PickupItem {
   z: number;
   phase: number;
   triggered: boolean;
+}
+
+interface CoinSlot {
+  active: boolean;
+  x: number;
+  z: number;
+  phase: number;
+  rotY: number;
 }
 
 export interface PickupUpdateResult {
@@ -42,7 +50,12 @@ const PICKUP_HIT_PAD_Z = 0.9;
 const MAGNET_PULL_RANGE_Z = 40;
 
 export class PickupManager {
-  private readonly _coinPool: ObjectPool<PickupItem>;
+  // InstancedMesh coins: 48 coins rendered in just 2 draw calls (rim + core) instead of 96!
+  private readonly _coinRimMesh: THREE.InstancedMesh;
+  private readonly _coinCoreMesh: THREE.InstancedMesh;
+  private readonly _coinSlots: CoinSlot[] = [];
+  private readonly _dummy = new THREE.Object3D();
+
   private readonly _nitroPool: ObjectPool<PickupItem>;
   private readonly _magnetPool: ObjectPool<PickupItem>;
   private readonly _shieldPool: ObjectPool<PickupItem>;
@@ -64,20 +77,20 @@ export class PickupManager {
   };
 
   constructor(scene: THREE.Scene) {
-    this._coinPool = new ObjectPool<PickupItem>(
-      () => {
-        const mesh = createCoinMesh();
-        mesh.visible = false;
-        scene.add(mesh);
-        return { mesh, x: 0, z: SPAWN_Z, phase: 0, triggered: false };
-      },
-      (item) => {
-        item.mesh.visible = false;
-        item.z = SPAWN_Z;
-        item.triggered = false;
-      },
-      POOL_SIZES.coins
-    );
+    const coinAssets = getCoinInstancedAssets();
+    this._coinRimMesh = new THREE.InstancedMesh(coinAssets.rimGeo, coinAssets.rimMat, POOL_SIZES.coins);
+    this._coinRimMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this._coinRimMesh.frustumCulled = false;
+
+    this._coinCoreMesh = new THREE.InstancedMesh(coinAssets.coreGeo, coinAssets.coreMat, POOL_SIZES.coins);
+    this._coinCoreMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this._coinCoreMesh.frustumCulled = false;
+
+    scene.add(this._coinRimMesh, this._coinCoreMesh);
+
+    for (let i = 0; i < POOL_SIZES.coins; i++) {
+      this._coinSlots.push({ active: false, x: 0, z: SPAWN_Z, phase: 0, rotY: 0 });
+    }
 
     this._nitroPool = new ObjectPool<PickupItem>(
       () => {
@@ -143,7 +156,17 @@ export class PickupManager {
   }
 
   reset(): void {
-    this._coinPool.releaseAll();
+    this._dummy.position.set(0, -50, 0);
+    this._dummy.scale.set(0, 0, 0);
+    this._dummy.updateMatrix();
+    for (let i = 0; i < this._coinSlots.length; i++) {
+      this._coinSlots[i]!.active = false;
+      this._coinRimMesh.setMatrixAt(i, this._dummy.matrix);
+      this._coinCoreMesh.setMatrixAt(i, this._dummy.matrix);
+    }
+    this._coinRimMesh.instanceMatrix.needsUpdate = true;
+    this._coinCoreMesh.instanceMatrix.needsUpdate = true;
+
     this._nitroPool.releaseAll();
     this._magnetPool.releaseAll();
     this._shieldPool.releaseAll();
@@ -175,14 +198,17 @@ export class PickupManager {
     let shieldCollected = 0;
     let rampHit = false;
 
-    // Update active coins (with optional magnet attraction)
-    const activeCoins = this._coinPool.getActive();
+    // Update InstancedMesh coins (zero allocations, 2 draw calls total)
     const coinPadX = magnetActive ? PICKUP_HIT_PAD_X + 0.45 : PICKUP_HIT_PAD_X;
     const pullAlphaX = 1 - Math.exp(-12 * clampedDt);
     const pullAlphaZ = 1 - Math.exp(-9 * clampedDt);
+    let coinsDirty = false;
 
-    for (let i = activeCoins.length - 1; i >= 0; i--) {
-      const coin = activeCoins[i]!;
+    for (let i = 0; i < this._coinSlots.length; i++) {
+      const coin = this._coinSlots[i]!;
+      if (!coin.active) continue;
+
+      coinsDirty = true;
       coin.z += dz;
 
       if (magnetActive && Math.abs(coin.z - PLAYER_Z) < MAGNET_PULL_RANGE_Z && coin.z <= PLAYER_Z + 4) {
@@ -190,25 +216,36 @@ export class PickupManager {
         coin.z += (PLAYER_Z - coin.z) * pullAlphaZ;
       }
 
-      coin.mesh.position.set(
-        coin.x,
-        Math.sin(this._animTime * 4.5 + coin.phase) * 0.12,
-        coin.z
-      );
-      coin.mesh.rotation.y += 2.8 * clampedDt;
-
-      if (coin.z > DESPAWN_Z) {
-        this._coinPool.release(coin);
+      if (
+        coin.z > DESPAWN_Z ||
+        (Math.abs(coin.x - playerX) < playerHalfW + coinPadX &&
+          Math.abs(coin.z - PLAYER_Z) < playerHalfL + PICKUP_HIT_PAD_Z)
+      ) {
+        if (coin.z <= DESPAWN_Z) {
+          coinsCollected += 1;
+        }
+        coin.active = false;
+        this._dummy.position.set(0, -50, 0);
+        this._dummy.scale.set(0, 0, 0);
+        this._dummy.updateMatrix();
+        this._coinRimMesh.setMatrixAt(i, this._dummy.matrix);
+        this._coinCoreMesh.setMatrixAt(i, this._dummy.matrix);
         continue;
       }
 
-      if (
-        Math.abs(coin.x - playerX) < playerHalfW + coinPadX &&
-        Math.abs(coin.z - PLAYER_Z) < playerHalfL + PICKUP_HIT_PAD_Z
-      ) {
-        coinsCollected += 1;
-        this._coinPool.release(coin);
-      }
+      coin.rotY += 2.8 * clampedDt;
+      const y = 0.85 + Math.sin(this._animTime * 4.5 + coin.phase) * 0.12;
+      this._dummy.position.set(coin.x, y, coin.z);
+      this._dummy.rotation.set(0, coin.rotY, 0);
+      this._dummy.scale.set(1, 1, 1);
+      this._dummy.updateMatrix();
+      this._coinRimMesh.setMatrixAt(i, this._dummy.matrix);
+      this._coinCoreMesh.setMatrixAt(i, this._dummy.matrix);
+    }
+
+    if (coinsDirty) {
+      this._coinRimMesh.instanceMatrix.needsUpdate = true;
+      this._coinCoreMesh.instanceMatrix.needsUpdate = true;
     }
 
     // Update active nitro cells, magnets, shields
@@ -245,7 +282,7 @@ export class PickupManager {
       playerHalfL
     );
 
-    // Update active jump ramps (stay flat on asphalt; trigger launch once per pass)
+    // Update active jump ramps
     const activeRamps = this._rampPool.getActive();
     for (let i = activeRamps.length - 1; i >= 0; i--) {
       const ramp = activeRamps[i]!;
@@ -274,28 +311,24 @@ export class PickupManager {
       this.spawnCoinLine(preferredLaneIndex);
     }
 
-    // Spawn nitro cells periodically
     this._distSinceNitro += dz;
     if (this._distSinceNitro >= NITRO_CELL_INTERVAL) {
       this._distSinceNitro = 0;
       this.spawnSingleInOpenLane(this._nitroPool, POOL_SIZES.nitroCells, preferredLaneIndex, -14);
     }
 
-    // Spawn magnet power-ups periodically
     this._distSinceMagnet += dz;
     if (this._distSinceMagnet >= MAGNET_INTERVAL) {
       this._distSinceMagnet = 0;
       this.spawnSingleInOpenLane(this._magnetPool, POOL_SIZES.magnets, preferredLaneIndex, -22);
     }
 
-    // Spawn shield power-ups periodically
     this._distSinceShield += dz;
     if (this._distSinceShield >= SHIELD_INTERVAL) {
       this._distSinceShield = 0;
       this.spawnSingleInOpenLane(this._shieldPool, POOL_SIZES.shields, preferredLaneIndex, -28);
     }
 
-    // Spawn jump ramps strictly in the open corridor lane (preferredLaneIndex)
     this._distSinceRamp += dz;
     if (this._distSinceRamp >= RAMP_INTERVAL) {
       this._distSinceRamp = 0;
@@ -350,29 +383,39 @@ export class PickupManager {
 
   private spawnCoinLine(preferredLaneIndex: number): void {
     const count = 4 + Math.floor(Math.random() * 3);
-    if (POOL_SIZES.coins - this._coinPool.activeCount < count) {
-      return;
-    }
-
     const laneCount = LANE_CENTERS.length;
     const baseLane = Math.max(0, Math.min(laneCount - 1, preferredLaneIndex));
     const offset = Math.floor(Math.random() * 3) - 1;
     const startLane = Math.max(0, Math.min(laneCount - 1, baseLane + offset));
     const arcShift = Math.random() < 0.35 ? (startLane < laneCount - 1 ? 1 : -1) : 0;
 
-    for (let i = 0; i < count; i++) {
-      const coin = this._coinPool.acquire();
-      const t = count > 1 ? i / (count - 1) : 0;
+    let spawned = 0;
+    for (let slotIdx = 0; slotIdx < this._coinSlots.length && spawned < count; slotIdx++) {
+      const coin = this._coinSlots[slotIdx]!;
+      if (coin.active) continue;
+
+      const t = count > 1 ? spawned / (count - 1) : 0;
       const laneA = LANE_CENTERS[startLane]!;
       const laneB = LANE_CENTERS[Math.max(0, Math.min(laneCount - 1, startLane + arcShift))]!;
 
+      coin.active = true;
       coin.x = laneA + (laneB - laneA) * t;
-      coin.z = SPAWN_Z - i * 5.2;
-      coin.phase = i * 0.45;
-      coin.triggered = false;
-      coin.mesh.position.set(coin.x, 0, coin.z);
-      coin.mesh.rotation.y = i * 0.35;
-      coin.mesh.visible = true;
+      coin.z = SPAWN_Z - spawned * 5.2;
+      coin.phase = spawned * 0.45;
+      coin.rotY = spawned * 0.35;
+
+      this._dummy.position.set(coin.x, 0.85, coin.z);
+      this._dummy.rotation.set(0, coin.rotY, 0);
+      this._dummy.scale.set(1, 1, 1);
+      this._dummy.updateMatrix();
+      this._coinRimMesh.setMatrixAt(slotIdx, this._dummy.matrix);
+      this._coinCoreMesh.setMatrixAt(slotIdx, this._dummy.matrix);
+      spawned += 1;
+    }
+
+    if (spawned > 0) {
+      this._coinRimMesh.instanceMatrix.needsUpdate = true;
+      this._coinCoreMesh.instanceMatrix.needsUpdate = true;
     }
   }
 

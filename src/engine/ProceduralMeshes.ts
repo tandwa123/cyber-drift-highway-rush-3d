@@ -64,19 +64,20 @@ export interface TrafficMeshRig {
   leftBlinker: THREE.Mesh;
   rightBlinker: THREE.Mesh;
   highBeamCones: THREE.Mesh;
-  paintMat: THREE.MeshStandardMaterial;
+  bodyMesh: THREE.Mesh;
 }
 
 export interface RoadChunkMeshes {
   group: THREE.Group;
-  sunsetProps: THREE.Group;
-  midnightProps: THREE.Group;
+  nightCityProps: THREE.Group;
+  rainyProps: THREE.Group;
+  tunnelProps: THREE.Group;
   bridgeProps: THREE.Group;
-  desertProps: THREE.Group;
-  forestProps: THREE.Group;
-  roadMat: THREE.MeshLambertMaterial;
+  bossProps: THREE.Group;
+  roadMat: THREE.MeshPhongMaterial;
   accentMat: THREE.MeshBasicMaterial;
-  waterMat: THREE.MeshStandardMaterial;
+  accentSecondaryMat: THREE.MeshBasicMaterial;
+  waterMat: THREE.MeshPhongMaterial;
 }
 
 // ---------------------------------------------------------------------------
@@ -126,7 +127,6 @@ let _asphaltTex: THREE.CanvasTexture | null = null;
 let _litWindowTex: THREE.CanvasTexture | null = null;
 let _waterTex: THREE.CanvasTexture | null = null;
 let _headlightBeamTex: THREE.CanvasTexture | null = null;
-let _streetGlowTex: THREE.CanvasTexture | null = null;
 let _skidMarkTex: THREE.CanvasTexture | null = null;
 let _tireSmokeTex: THREE.CanvasTexture | null = null;
 let _sunTex: THREE.CanvasTexture | null = null;
@@ -338,30 +338,6 @@ function getHeadlightBeamTexture(): THREE.CanvasTexture {
   }
   _headlightBeamTex = new THREE.CanvasTexture(canvas);
   return _headlightBeamTex;
-}
-
-function getStreetGlowTexture(): THREE.CanvasTexture {
-  if (_streetGlowTex) return _streetGlowTex;
-  const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createLinearGradient(0, 0, 0, 128);
-    grad.addColorStop(0, 'rgba(255, 224, 150, 0.36)');
-    grad.addColorStop(0.6, 'rgba(255, 195, 110, 0.1)');
-    grad.addColorStop(1, 'rgba(255, 180, 90, 0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.moveTo(26, 0);
-    ctx.lineTo(38, 0);
-    ctx.lineTo(64, 128);
-    ctx.lineTo(0, 128);
-    ctx.closePath();
-    ctx.fill();
-  }
-  _streetGlowTex = new THREE.CanvasTexture(canvas);
-  return _streetGlowTex;
 }
 
 function getSkidMarkTexture(): THREE.CanvasTexture {
@@ -1134,9 +1110,9 @@ interface CachedTrafficGeos {
 const _trafficGeoCache: Partial<Record<TrafficKind, CachedTrafficGeos>> = {};
 
 let _trafficShadowMat: THREE.MeshBasicMaterial | null = null;
-let _trafficGlassMat: THREE.MeshStandardMaterial | null = null;
+let _trafficGlassMat: THREE.MeshLambertMaterial | null = null;
 let _trafficDarkMat: THREE.MeshLambertMaterial | null = null;
-let _trafficChromeMat: THREE.MeshStandardMaterial | null = null;
+let _trafficChromeMat: THREE.MeshLambertMaterial | null = null;
 let _trafficTrailerMat: THREE.MeshLambertMaterial | null = null;
 let _taillightMat: THREE.MeshBasicMaterial | null = null;
 let _headlightMat: THREE.MeshBasicMaterial | null = null;
@@ -1144,42 +1120,39 @@ let _blinkerMat: THREE.MeshBasicMaterial | null = null;
 let _highBeamMat: THREE.MeshBasicMaterial | null = null;
 let _busWindowMat: THREE.MeshBasicMaterial | null = null;
 let _chevronMat: THREE.MeshBasicMaterial | null = null;
+const _trafficPaintCache = new Map<number, THREE.MeshLambertMaterial>();
+
+export function getSharedTrafficPaintMaterial(hex: number): THREE.MeshLambertMaterial {
+  let mat = _trafficPaintCache.get(hex);
+  if (!mat) {
+    mat = new THREE.MeshLambertMaterial({ color: hex });
+    _trafficPaintCache.set(hex, mat);
+  }
+  return mat;
+}
 
 function getTrafficSharedMats() {
   if (!_trafficShadowMat) {
-    const envMap = getSharedReflectionEnvMap();
     _trafficShadowMat = new THREE.MeshBasicMaterial({
       map: getShadowTexture(),
       transparent: true,
       depthWrite: false,
     });
-    _trafficGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x09111d,
-      metalness: 0.9,
-      roughness: 0.1,
-      envMap,
-      envMapIntensity: 0.95,
-    });
+    _trafficGlassMat = new THREE.MeshLambertMaterial({ color: 0x0b1628 });
     _trafficDarkMat = new THREE.MeshLambertMaterial({ color: 0x16181f });
-    _trafficChromeMat = new THREE.MeshStandardMaterial({
-      color: 0xdbe2ea,
-      metalness: 0.9,
-      roughness: 0.18,
-      envMap,
-      envMapIntensity: 0.85,
-    });
-    _trafficTrailerMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
-    _taillightMat = new THREE.MeshBasicMaterial({ color: 0xff1e38 });
-    _headlightMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    _trafficChromeMat = new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
+    _trafficTrailerMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+    _taillightMat = new THREE.MeshBasicMaterial({ color: 0xff1e42 });
+    _headlightMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
     _blinkerMat = new THREE.MeshBasicMaterial({ color: 0xffa500 });
     _highBeamMat = new THREE.MeshBasicMaterial({
       map: getHeadlightBeamTexture(),
       transparent: true,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
-      opacity: 0.68,
+      opacity: 0.62,
     });
-    _busWindowMat = new THREE.MeshBasicMaterial({ color: 0xfde68a });
+    _busWindowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
     _chevronMat = new THREE.MeshBasicMaterial({ map: getChevronTexture() });
   }
   return {
@@ -1415,16 +1388,10 @@ export function createTrafficMesh(kind: TrafficKind): TrafficMeshRig {
   const geos = getCachedTrafficGeos(kind);
   const mats = getTrafficSharedMats();
 
-  const paintMat = new THREE.MeshStandardMaterial({
-    color: 0x64748b,
-    metalness: 0.8,
-    roughness: 0.24,
-    envMap: getSharedReflectionEnvMap(),
-    envMapIntensity: 0.9,
-  });
+  const bodyMesh = new THREE.Mesh(geos.paintGeo, getSharedTrafficPaintMaterial(0x475569));
 
   group.add(new THREE.Mesh(geos.shadowGeo, mats.shadowMat));
-  group.add(new THREE.Mesh(geos.paintGeo, paintMat));
+  group.add(bodyMesh);
   group.add(new THREE.Mesh(geos.darkGeo, mats.darkMat));
   group.add(new THREE.Mesh(geos.glassGeo, mats.glassMat));
   group.add(new THREE.Mesh(geos.chromeGeo, mats.chromeMat));
@@ -1461,41 +1428,51 @@ export function createTrafficMesh(kind: TrafficKind): TrafficMeshRig {
     leftBlinker,
     rightBlinker,
     highBeamCones,
-    paintMat,
+    bodyMesh,
   };
 }
 
 // ---------------------------------------------------------------------------
-// Pickups (Coins & Nitro Cells)
+// Pickups (Instanced Coins & Pooled Power-Ups)
 // ---------------------------------------------------------------------------
 
 let _coinRimGeo: THREE.CylinderGeometry | null = null;
 let _coinCoreGeo: THREE.OctahedronGeometry | null = null;
-let _coinRimMat: THREE.MeshStandardMaterial | null = null;
+let _coinRimMat: THREE.MeshLambertMaterial | null = null;
 let _coinCoreMat: THREE.MeshBasicMaterial | null = null;
 
-export function createCoinMesh(): THREE.Group {
+export function getCoinInstancedAssets(): {
+  rimGeo: THREE.CylinderGeometry;
+  coreGeo: THREE.OctahedronGeometry;
+  rimMat: THREE.MeshLambertMaterial;
+  coreMat: THREE.MeshBasicMaterial;
+} {
   if (!_coinRimGeo) {
-    _coinRimGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.14, 12);
+    _coinRimGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.14, 10);
     _coinRimGeo.rotateX(Math.PI / 2);
     _coinCoreGeo = new THREE.OctahedronGeometry(0.26, 0);
-    _coinRimMat = new THREE.MeshStandardMaterial({
+    _coinRimMat = new THREE.MeshLambertMaterial({
       color: 0xfbbf24,
-      emissive: 0x6b4500,
-      metalness: 0.9,
-      roughness: 0.18,
-      envMap: getSharedReflectionEnvMap(),
-      envMapIntensity: 0.85,
+      emissive: 0x996500,
     });
     _coinCoreMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
   }
+  return {
+    rimGeo: _coinRimGeo,
+    coreGeo: _coinCoreGeo!,
+    rimMat: _coinRimMat!,
+    coreMat: _coinCoreMat!,
+  };
+}
 
+export function createCoinMesh(): THREE.Group {
+  const assets = getCoinInstancedAssets();
   const group = new THREE.Group();
-  const rim = new THREE.Mesh(_coinRimGeo, _coinRimMat!);
+  const rim = new THREE.Mesh(assets.rimGeo, assets.rimMat);
   rim.position.y = 0.85;
   group.add(rim);
 
-  const core = new THREE.Mesh(_coinCoreGeo!, _coinCoreMat!);
+  const core = new THREE.Mesh(assets.coreGeo, assets.coreMat);
   core.position.y = 0.85;
   group.add(core);
 
@@ -1616,65 +1593,87 @@ export function createShieldMesh(): THREE.Group {
 // ---------------------------------------------------------------------------
 
 let _skidGeo: THREE.PlaneGeometry | null = null;
+let _skidMat: THREE.MeshBasicMaterial | null = null;
 let _smokeGeo: THREE.PlaneGeometry | null = null;
+let _smokeMat: THREE.MeshBasicMaterial | null = null;
 
-export function createSkidMarkMesh(): THREE.Mesh {
+export function getSkidMarkInstancedAssets(): {
+  geo: THREE.PlaneGeometry;
+  mat: THREE.MeshBasicMaterial;
+} {
   if (!_skidGeo) {
     _skidGeo = new THREE.PlaneGeometry(0.36, 1.35);
     _skidGeo.rotateX(-Math.PI / 2);
+    _skidMat = new THREE.MeshBasicMaterial({
+      map: getSkidMarkTexture(),
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.62,
+    });
   }
-  const mat = new THREE.MeshBasicMaterial({
-    map: getSkidMarkTexture(),
-    transparent: true,
-    depthWrite: false,
-    opacity: 0.68,
-  });
-  const mesh = new THREE.Mesh(_skidGeo, mat);
+  return { geo: _skidGeo, mat: _skidMat! };
+}
+
+export function getTireSmokeInstancedAssets(): {
+  geo: THREE.PlaneGeometry;
+  mat: THREE.MeshBasicMaterial;
+} {
+  if (!_smokeGeo) {
+    _smokeGeo = new THREE.PlaneGeometry(1.15, 1.15);
+    _smokeMat = new THREE.MeshBasicMaterial({
+      map: getTireSmokeTexture(),
+      color: 0xdbeafe,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.42,
+    });
+  }
+  return { geo: _smokeGeo, mat: _smokeMat! };
+}
+
+export function createSkidMarkMesh(): THREE.Mesh {
+  const assets = getSkidMarkInstancedAssets();
+  const mesh = new THREE.Mesh(assets.geo, assets.mat);
   mesh.visible = false;
   return mesh;
 }
 
 export function createTireSmokeMesh(): THREE.Mesh {
-  if (!_smokeGeo) {
-    _smokeGeo = new THREE.PlaneGeometry(1.15, 1.15);
-  }
-  const mat = new THREE.MeshBasicMaterial({
-    map: getTireSmokeTexture(),
-    color: 0xe2e8f0,
-    transparent: true,
-    depthWrite: false,
-    opacity: 0.45,
-  });
-  const mesh = new THREE.Mesh(_smokeGeo, mat);
+  const assets = getTireSmokeInstancedAssets();
+  const mesh = new THREE.Mesh(assets.geo, assets.mat);
   mesh.visible = false;
   return mesh;
 }
 
 // ---------------------------------------------------------------------------
-// Realistic Asphalt Road & Merged 3-Zone Chunks
+// Shared Cyberpunk Highway Materials & 5-Zone Low-Poly Chunks
 // ---------------------------------------------------------------------------
+
+let _sharedRoadMat: THREE.MeshPhongMaterial | null = null;
+let _sharedAccentMat: THREE.MeshBasicMaterial | null = null;
+let _sharedAccentSecondaryMat: THREE.MeshBasicMaterial | null = null;
+let _sharedWaterMat: THREE.MeshPhongMaterial | null = null;
 
 let _roadDeckGeo: THREE.PlaneGeometry | null = null;
 let _laneDashesGeo: THREE.BufferGeometry | null = null;
 let _guardrailGeo: THREE.BufferGeometry | null = null;
 let _reflectorGeo: THREE.BufferGeometry | null = null;
 let _mergedShoulderGeo: THREE.BufferGeometry | null = null;
-let _palmTrunksGeo: THREE.BufferGeometry | null = null;
-let _palmCrownsGeo: THREE.BufferGeometry | null = null;
+let _neonArchGeo: THREE.BufferGeometry | null = null;
+let _neonCurbGeo: THREE.BufferGeometry | null = null;
+let _tunnelShellGeo: THREE.BufferGeometry | null = null;
+let _tunnelRingGeo: THREE.BufferGeometry | null = null;
+let _tunnelLaserStripGeo: THREE.BufferGeometry | null = null;
+let _bossArchGeo: THREE.BufferGeometry | null = null;
+let _bossPylonGeo: THREE.BufferGeometry | null = null;
 let _lampPoleGeo: THREE.BufferGeometry | null = null;
 let _lampBulbGeo: THREE.BufferGeometry | null = null;
-let _lampGlowGeo: THREE.BufferGeometry | null = null;
 let _gantryFrameGeo: THREE.BufferGeometry | null = null;
 let _signBoardGeo: THREE.BoxGeometry | null = null;
 let _bridgeWaterGeo: THREE.PlaneGeometry | null = null;
 let _bridgeStructGeo: THREE.BufferGeometry | null = null;
 let _bridgeSteelGeo: THREE.BufferGeometry | null = null;
 let _bridgeAccentsGeo: THREE.BufferGeometry | null = null;
-let _desertCactiGeo: THREE.BufferGeometry | null = null;
-let _forestBanksGeo: THREE.BufferGeometry | null = null;
-let _forestLakeGeo: THREE.BufferGeometry | null = null;
-let _forestPineTrunksGeo: THREE.BufferGeometry | null = null;
-let _forestPineCrownsGeo: THREE.BufferGeometry | null = null;
 
 function createMergedLaneDashesGeometry(): THREE.BufferGeometry {
   const laneDividers = [-LANE_WIDTH, 0, LANE_WIDTH];
@@ -1709,7 +1708,7 @@ function createMergedReflectorsGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   for (const side of [-1, 1] as const) {
     for (const z of [-15, -5, 5, 15]) {
-      parts.push(boxAt(0.08, 0.14, 0.16, side * (halfRoad + 0.45), 0.64, z));
+      parts.push(boxAt(0.1, 0.16, 0.24, side * (halfRoad + 0.45), 0.66, z));
     }
   }
   return mergeSafe(parts);
@@ -1719,28 +1718,117 @@ function createMergedStreetlightAssets() {
   const halfRoad = ROAD_WIDTH * 0.5;
   const poleParts: THREE.BufferGeometry[] = [];
   const bulbParts: THREE.BufferGeometry[] = [];
-  const glowParts: THREE.BufferGeometry[] = [];
 
   for (const side of [-1, 1] as const) {
     for (const z of [-10, 10]) {
       const xBase = side * (halfRoad + 1.15);
-      const pole = new THREE.CylinderGeometry(0.1, 0.14, 7.6, 6);
+      const pole = new THREE.CylinderGeometry(0.1, 0.14, 7.6, 5);
       pole.translate(xBase, 3.8, z);
       poleParts.push(pole);
-
       poleParts.push(boxAt(2.1, 0.12, 0.14, xBase - side * 1.0, 7.55, z));
-      bulbParts.push(boxAt(0.55, 0.12, 0.24, xBase - side * 1.85, 7.46, z));
-
-      const glow = new THREE.PlaneGeometry(3.8, 7.2);
-      glow.translate(xBase - side * 1.85, 3.85, z);
-      glowParts.push(glow);
+      bulbParts.push(boxAt(0.62, 0.14, 0.28, xBase - side * 1.85, 7.46, z));
     }
   }
 
   return {
     poleGeo: mergeSafe(poleParts),
     bulbGeo: mergeSafe(bulbParts),
-    glowGeo: mergeSafe(glowParts),
+  };
+}
+
+function createNeonArchGeometry(): THREE.BufferGeometry {
+  const halfRoad = ROAD_WIDTH * 0.5;
+  const parts: THREE.BufferGeometry[] = [];
+  for (const z of [-12, 12]) {
+    parts.push(boxAt(0.32, 9.8, 0.32, -(halfRoad + 1.4), 4.9, z));
+    parts.push(boxAt(0.32, 9.8, 0.32, halfRoad + 1.4, 4.9, z));
+    parts.push(boxAt(ROAD_WIDTH + 3.1, 0.34, 0.34, 0, 9.8, z));
+  }
+  return mergeSafe(parts);
+}
+
+function createNeonCurbGeometry(): THREE.BufferGeometry {
+  const halfRoad = ROAD_WIDTH * 0.5;
+  return mergeSafe([
+    boxAt(0.22, 0.1, CHUNK_LENGTH, -(halfRoad + 0.15), 0.06, 0),
+    boxAt(0.22, 0.1, CHUNK_LENGTH, halfRoad + 0.15, 0.06, 0),
+  ]);
+}
+
+function createTunnelGeometries(): {
+  shellGeo: THREE.BufferGeometry;
+  ringGeo: THREE.BufferGeometry;
+  stripGeo: THREE.BufferGeometry;
+} {
+  // Low-poly enclosed hexagonal cyber tunnel roof + walls
+  const shellParts: THREE.BufferGeometry[] = [];
+  const halfW = 10.6;
+  const wallH = 6.2;
+  // Side walls
+  shellParts.push(boxAt(0.6, wallH, CHUNK_LENGTH, -halfW, wallH * 0.5, 0));
+  shellParts.push(boxAt(0.6, wallH, CHUNK_LENGTH, halfW, wallH * 0.5, 0));
+  // Sloped upper shoulders
+  const leftSlope = new THREE.BoxGeometry(0.6, 7.6, CHUNK_LENGTH);
+  leftSlope.rotateZ(-0.62);
+  leftSlope.translate(-8.2, 8.6, 0);
+  shellParts.push(leftSlope);
+  const rightSlope = new THREE.BoxGeometry(0.6, 7.6, CHUNK_LENGTH);
+  rightSlope.rotateZ(0.62);
+  rightSlope.translate(8.2, 8.6, 0);
+  shellParts.push(rightSlope);
+  // Flat ceiling deck
+  shellParts.push(boxAt(13.2, 0.6, CHUNK_LENGTH, 0, 11.4, 0));
+
+  // Pulsing laser rings inside tunnel
+  const ringParts: THREE.BufferGeometry[] = [];
+  for (const z of [-15, -5, 5, 15]) {
+    ringParts.push(boxAt(0.28, 6.0, 0.42, -(halfW - 0.5), 3.0, z));
+    ringParts.push(boxAt(0.28, 6.0, 0.42, halfW - 0.5, 3.0, z));
+    const ls = new THREE.BoxGeometry(0.28, 7.2, 0.42);
+    ls.rotateZ(-0.62);
+    ls.translate(-7.8, 8.2, z);
+    ringParts.push(ls);
+    const rs = new THREE.BoxGeometry(0.28, 7.2, 0.42);
+    rs.rotateZ(0.62);
+    rs.translate(7.8, 8.2, z);
+    ringParts.push(rs);
+    ringParts.push(boxAt(12.2, 0.28, 0.42, 0, 10.95, z));
+  }
+
+  // Overhead continuous hyperlight laser strips
+  const stripParts: THREE.BufferGeometry[] = [
+    boxAt(0.32, 0.14, CHUNK_LENGTH, -3.5, 10.9, 0),
+    boxAt(0.32, 0.14, CHUNK_LENGTH, 3.5, 10.9, 0),
+    boxAt(0.24, 0.14, CHUNK_LENGTH, -(halfW - 0.45), 1.4, 0),
+    boxAt(0.24, 0.14, CHUNK_LENGTH, halfW - 0.45, 1.4, 0),
+  ];
+
+  return {
+    shellGeo: mergeSafe(shellParts),
+    ringGeo: mergeSafe(ringParts),
+    stripGeo: mergeSafe(stripParts),
+  };
+}
+
+function createBossArenaGeometries(): {
+  archGeo: THREE.BufferGeometry;
+  pylonGeo: THREE.BufferGeometry;
+} {
+  const halfRoad = ROAD_WIDTH * 0.5;
+  const archParts: THREE.BufferGeometry[] = [];
+  const pylonParts: THREE.BufferGeometry[] = [];
+
+  for (const z of [-10, 10]) {
+    archParts.push(boxAt(0.5, 9.2, 0.55, -(halfRoad + 1.5), 4.6, z));
+    archParts.push(boxAt(0.5, 9.2, 0.55, halfRoad + 1.5, 4.6, z));
+    archParts.push(boxAt(ROAD_WIDTH + 3.8, 0.5, 0.55, 0, 9.2, z));
+
+    pylonParts.push(boxAt(2.4, 18, 2.8, -(halfRoad + 6.5), 9, z));
+    pylonParts.push(boxAt(2.4, 18, 2.8, halfRoad + 6.5, 9, z));
+  }
+  return {
+    archGeo: mergeSafe(archParts),
+    pylonGeo: mergeSafe(pylonParts),
   };
 }
 
@@ -1755,7 +1843,6 @@ function getSharedChunkGeometries() {
     _guardrailGeo = createMergedGuardrailGeometry();
     _reflectorGeo = createMergedReflectorsGeometry();
 
-    // Merged left + right ground shoulders
     const shoulderParts: THREE.BufferGeometry[] = [];
     for (const side of [-1, 1] as const) {
       const sh = new THREE.PlaneGeometry(65, CHUNK_LENGTH);
@@ -1765,29 +1852,22 @@ function getSharedChunkGeometries() {
     }
     _mergedShoulderGeo = mergeSafe(shoulderParts);
 
-    // Merged 4 palm trunks & 4 palm crowns
-    const trunkParts: THREE.BufferGeometry[] = [];
-    const crownParts: THREE.BufferGeometry[] = [];
-    for (const side of [-1, 1] as const) {
-      for (const tz of [-14, 6]) {
-        const trunk = new THREE.CylinderGeometry(0.14, 0.22, 6.5, 6);
-        trunk.translate(side * (halfRoad + 3.4), 3.2, tz);
-        trunkParts.push(trunk);
+    _neonArchGeo = createNeonArchGeometry();
+    _neonCurbGeo = createNeonCurbGeometry();
 
-        const crown = new THREE.ConeGeometry(2.1, 1.9, 7);
-        crown.translate(side * (halfRoad + 3.4), 6.8, tz);
-        crownParts.push(crown);
-      }
-    }
-    _palmTrunksGeo = mergeSafe(trunkParts);
-    _palmCrownsGeo = mergeSafe(crownParts);
+    const tunnel = createTunnelGeometries();
+    _tunnelShellGeo = tunnel.shellGeo;
+    _tunnelRingGeo = tunnel.ringGeo;
+    _tunnelLaserStripGeo = tunnel.stripGeo;
+
+    const boss = createBossArenaGeometries();
+    _bossArchGeo = boss.archGeo;
+    _bossPylonGeo = boss.pylonGeo;
 
     const lightAssets = createMergedStreetlightAssets();
     _lampPoleGeo = lightAssets.poleGeo;
     _lampBulbGeo = lightAssets.bulbGeo;
-    _lampGlowGeo = lightAssets.glowGeo;
 
-    // Merged highway gantry frame
     _gantryFrameGeo = mergeSafe([
       boxAt(0.42, 7.8, 0.42, -(halfRoad + 1.4), 3.9, 0),
       boxAt(0.42, 7.8, 0.42, halfRoad + 1.4, 3.9, 0),
@@ -1795,7 +1875,6 @@ function getSharedChunkGeometries() {
     ]);
     _signBoardGeo = new THREE.BoxGeometry(9.6, 2.3, 0.18);
 
-    // Bridge merged props
     _bridgeWaterGeo = new THREE.PlaneGeometry(240, CHUNK_LENGTH);
     _bridgeWaterGeo.rotateX(-Math.PI / 2);
 
@@ -1808,7 +1887,7 @@ function getSharedChunkGeometries() {
     for (const side of [-1, 1] as const) {
       structParts.push(boxAt(0.32, 1.35, CHUNK_LENGTH, side * (halfRoad + 0.95), 0.65, 0));
       structParts.push(boxAt(1.05, 16.5, 1.2, side * (halfRoad + 1.45), 7.2, 0));
-      accentParts.push(boxAt(0.45, 0.35, 0.45, side * (halfRoad + 1.45), 15.6, 0));
+      accentParts.push(boxAt(0.55, 0.45, 0.55, side * (halfRoad + 1.45), 15.6, 0));
 
       for (const dir of [-1, 1] as const) {
         const cable = new THREE.CylinderGeometry(0.06, 0.06, 21.6, 5);
@@ -1821,56 +1900,6 @@ function getSharedChunkGeometries() {
     _bridgeStructGeo = mergeSafe(structParts);
     _bridgeSteelGeo = mergeSafe(steelParts);
     _bridgeAccentsGeo = mergeSafe(accentParts);
-
-    // Desert merged saguaro cacti
-    const cactiParts: THREE.BufferGeometry[] = [];
-    for (const side of [-1, 1] as const) {
-      for (const cz of [-13, 7]) {
-        const cx = side * (halfRoad + 4.8);
-        cactiParts.push(boxAt(0.45, 3.6, 0.45, cx, 1.8, cz));
-        cactiParts.push(boxAt(0.75, 0.34, 0.34, cx - 0.5, 2.1, cz));
-        cactiParts.push(boxAt(0.32, 1.1, 0.32, cx - 0.85, 2.55, cz));
-        cactiParts.push(boxAt(0.75, 0.34, 0.34, cx + 0.5, 1.75, cz));
-        cactiParts.push(boxAt(0.32, 1.0, 0.32, cx + 0.85, 2.15, cz));
-      }
-    }
-    _desertCactiGeo = mergeSafe(cactiParts);
-
-    // Forest grassy banks, lakeside water planes, and 2-tier pine trees
-    const bankParts: THREE.BufferGeometry[] = [];
-    const lakeParts: THREE.BufferGeometry[] = [];
-    const pineTrunkParts: THREE.BufferGeometry[] = [];
-    const pineCrownParts: THREE.BufferGeometry[] = [];
-    for (const side of [-1, 1] as const) {
-      const bank = new THREE.PlaneGeometry(11, CHUNK_LENGTH);
-      bank.rotateX(-Math.PI / 2);
-      bank.translate(side * (halfRoad + 6.0), -0.03, 0);
-      bankParts.push(bank);
-
-      const lake = new THREE.PlaneGeometry(70, CHUNK_LENGTH);
-      lake.rotateX(-Math.PI / 2);
-      lake.translate(side * (halfRoad + 46), -0.35, 0);
-      lakeParts.push(lake);
-
-      for (const pz of [-15, -5, 5, 15]) {
-        const px = side * (halfRoad + 3.6 + ((Math.abs(pz) % 10) === 5 ? 2.4 : 0));
-        const trunk = new THREE.CylinderGeometry(0.18, 0.28, 3.2, 6);
-        trunk.translate(px, 1.6, pz);
-        pineTrunkParts.push(trunk);
-
-        const c1 = new THREE.ConeGeometry(2.1, 4.4, 7);
-        c1.translate(px, 4.6, pz);
-        pineCrownParts.push(c1);
-
-        const c2 = new THREE.ConeGeometry(1.55, 3.6, 7);
-        c2.translate(px, 6.7, pz);
-        pineCrownParts.push(c2);
-      }
-    }
-    _forestBanksGeo = mergeSafe(bankParts);
-    _forestLakeGeo = mergeSafe(lakeParts);
-    _forestPineTrunksGeo = mergeSafe(pineTrunkParts);
-    _forestPineCrownsGeo = mergeSafe(pineCrownParts);
   }
 
   return {
@@ -1879,91 +1908,81 @@ function getSharedChunkGeometries() {
     guardrailGeo: _guardrailGeo!,
     reflectorGeo: _reflectorGeo!,
     mergedShoulderGeo: _mergedShoulderGeo!,
-    palmTrunksGeo: _palmTrunksGeo!,
-    palmCrownsGeo: _palmCrownsGeo!,
+    neonArchGeo: _neonArchGeo!,
+    neonCurbGeo: _neonCurbGeo!,
+    tunnelShellGeo: _tunnelShellGeo!,
+    tunnelRingGeo: _tunnelRingGeo!,
+    tunnelLaserStripGeo: _tunnelLaserStripGeo!,
+    bossArchGeo: _bossArchGeo!,
+    bossPylonGeo: _bossPylonGeo!,
     lampPoleGeo: _lampPoleGeo!,
     lampBulbGeo: _lampBulbGeo!,
-    lampGlowGeo: _lampGlowGeo!,
     gantryFrameGeo: _gantryFrameGeo!,
     signBoardGeo: _signBoardGeo!,
     bridgeWaterGeo: _bridgeWaterGeo!,
     bridgeStructGeo: _bridgeStructGeo!,
     bridgeSteelGeo: _bridgeSteelGeo!,
     bridgeAccentsGeo: _bridgeAccentsGeo!,
-    desertCactiGeo: _desertCactiGeo!,
-    forestBanksGeo: _forestBanksGeo!,
-    forestLakeGeo: _forestLakeGeo!,
-    forestPineTrunksGeo: _forestPineTrunksGeo!,
-    forestPineCrownsGeo: _forestPineCrownsGeo!,
   };
 }
 
 let _dashMat: THREE.MeshBasicMaterial | null = null;
 let _steelMat: THREE.MeshLambertMaterial | null = null;
-let _reflectorMat: THREE.MeshBasicMaterial | null = null;
-let _lampGlowMat: THREE.MeshBasicMaterial | null = null;
-let _sunsetShoulderMat: THREE.MeshLambertMaterial | null = null;
-let _sunsetBuildingMat: THREE.MeshLambertMaterial | null = null;
-let _palmTrunkMat: THREE.MeshLambertMaterial | null = null;
-let _palmCrownMat: THREE.MeshLambertMaterial | null = null;
-let _midnightShoulderMat: THREE.MeshLambertMaterial | null = null;
-let _midnightBuildingMat: THREE.MeshLambertMaterial | null = null;
+let _nightShoulderMat: THREE.MeshLambertMaterial | null = null;
+let _nightBuildingMat: THREE.MeshLambertMaterial | null = null;
+let _rainShoulderMat: THREE.MeshLambertMaterial | null = null;
+let _rainBuildingMat: THREE.MeshLambertMaterial | null = null;
+let _tunnelShellMat: THREE.MeshLambertMaterial | null = null;
 let _bridgeStructureMat: THREE.MeshLambertMaterial | null = null;
-let _desertShoulderMat: THREE.MeshLambertMaterial | null = null;
-let _desertMesaMat: THREE.MeshLambertMaterial | null = null;
-let _desertCactusMat: THREE.MeshLambertMaterial | null = null;
-let _forestBankMat: THREE.MeshLambertMaterial | null = null;
-let _forestPineTrunkMat: THREE.MeshLambertMaterial | null = null;
-let _forestPineCrownMat: THREE.MeshLambertMaterial | null = null;
+let _bossGroundMat: THREE.MeshLambertMaterial | null = null;
+let _bossPylonMat: THREE.MeshLambertMaterial | null = null;
 let _signMats: THREE.MeshBasicMaterial[] = [];
 
 function getChunkSharedMaterials() {
-  if (!_dashMat) {
-    _dashMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9 });
-    _steelMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
-    _reflectorMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
-    _lampGlowMat = new THREE.MeshBasicMaterial({
-      map: getStreetGlowTexture(),
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      opacity: 0.52,
+  if (!_sharedRoadMat) {
+    _sharedRoadMat = new THREE.MeshPhongMaterial({
+      map: getAsphaltTexture(),
+      color: 0xffffff,
+      specular: 0x2a5a99,
+      shininess: 32,
     });
-    _sunsetShoulderMat = new THREE.MeshLambertMaterial({ color: 0x2d2424 });
-    _sunsetBuildingMat = new THREE.MeshLambertMaterial({ color: 0x251b29 });
-    _palmTrunkMat = new THREE.MeshLambertMaterial({ color: 0x2a1f1d });
-    _palmCrownMat = new THREE.MeshLambertMaterial({ color: 0x1e2c22 });
-    _midnightShoulderMat = new THREE.MeshLambertMaterial({ color: 0x0d121d });
-    _midnightBuildingMat = new THREE.MeshLambertMaterial({ map: getLitWindowTexture() });
-    _bridgeStructureMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
-    _desertShoulderMat = new THREE.MeshLambertMaterial({ color: 0xc28542 });
-    _desertMesaMat = new THREE.MeshLambertMaterial({ color: 0x9e5633 });
-    _desertCactusMat = new THREE.MeshLambertMaterial({ color: 0x2f6b3c });
-    _forestBankMat = new THREE.MeshLambertMaterial({ color: 0x244c2e });
-    _forestPineTrunkMat = new THREE.MeshLambertMaterial({ color: 0x3f2a1d });
-    _forestPineCrownMat = new THREE.MeshLambertMaterial({ color: 0x1b5e38 });
+    _sharedAccentMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
+    _sharedAccentSecondaryMat = new THREE.MeshBasicMaterial({ color: 0xff2a85 });
+    _sharedWaterMat = new THREE.MeshPhongMaterial({
+      map: getWaterTexture(),
+      color: 0x162447,
+      specular: 0xff9e44,
+      shininess: 68,
+    });
+
+    _dashMat = new THREE.MeshBasicMaterial({ color: 0xe2f3ff });
+    _steelMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+    _nightShoulderMat = new THREE.MeshLambertMaterial({ color: 0x090b1a });
+    _nightBuildingMat = new THREE.MeshLambertMaterial({ map: getLitWindowTexture() });
+    _rainShoulderMat = new THREE.MeshLambertMaterial({ color: 0x0c1926 });
+    _rainBuildingMat = new THREE.MeshLambertMaterial({ color: 0x102536, map: getLitWindowTexture() });
+    _tunnelShellMat = new THREE.MeshLambertMaterial({ color: 0x130b26 });
+    _bridgeStructureMat = new THREE.MeshLambertMaterial({ color: 0x261a3b });
+    _bossGroundMat = new THREE.MeshLambertMaterial({ color: 0x17060d });
+    _bossPylonMat = new THREE.MeshLambertMaterial({ color: 0x2b0b18 });
     _signMats = getSignTextures().map((tex) => new THREE.MeshBasicMaterial({ map: tex }));
   }
 
   return {
-    dashMat: _dashMat,
+    roadMat: _sharedRoadMat,
+    accentMat: _sharedAccentMat!,
+    accentSecondaryMat: _sharedAccentSecondaryMat!,
+    waterMat: _sharedWaterMat!,
+    dashMat: _dashMat!,
     steelMat: _steelMat!,
-    reflectorMat: _reflectorMat!,
-    lampGlowMat: _lampGlowMat!,
-    sunsetShoulderMat: _sunsetShoulderMat!,
-    sunsetBuildingMat: _sunsetBuildingMat!,
-    palmTrunkMat: _palmTrunkMat!,
-    palmCrownMat: _palmCrownMat!,
-    midnightShoulderMat: _midnightShoulderMat!,
-    midnightBuildingMat: _midnightBuildingMat!,
+    nightShoulderMat: _nightShoulderMat!,
+    nightBuildingMat: _nightBuildingMat!,
+    rainShoulderMat: _rainShoulderMat!,
+    rainBuildingMat: _rainBuildingMat!,
+    tunnelShellMat: _tunnelShellMat!,
     bridgeStructureMat: _bridgeStructureMat!,
-    desertShoulderMat: _desertShoulderMat!,
-    desertMesaMat: _desertMesaMat!,
-    desertCactusMat: _desertCactusMat!,
-    forestBankMat: _forestBankMat!,
-    forestPineTrunkMat: _forestPineTrunkMat!,
-    forestPineCrownMat: _forestPineCrownMat!,
+    bossGroundMat: _bossGroundMat!,
+    bossPylonMat: _bossPylonMat!,
     signMats: _signMats,
   };
 }
@@ -1977,154 +1996,179 @@ export function createRoadChunkMeshes(): RoadChunkMeshes {
 
   const group = new THREE.Group();
 
-  const roadMat = new THREE.MeshLambertMaterial({
-    map: getAsphaltTexture(),
-    color: 0xffffff,
-  });
-  const accentMat = new THREE.MeshBasicMaterial({ color: 0xffb74d });
-  const waterMat = new THREE.MeshStandardMaterial({
-    map: getWaterTexture(),
-    color: 0x1e4e6e,
-    metalness: 0.82,
-    roughness: 0.2,
-    envMap: getSharedReflectionEnvMap(),
-    envMapIntensity: 0.9,
-  });
-
-  // Base highway deck + dashes + guardrails + reflectors (4 draw calls)
-  group.add(new THREE.Mesh(geo.roadDeckGeo, roadMat));
+  // Base highway deck + dashes + guardrails + glowing curbs (shared singleton mats)
+  group.add(new THREE.Mesh(geo.roadDeckGeo, shared.roadMat));
   group.add(new THREE.Mesh(geo.laneDashesGeo, shared.dashMat));
   group.add(new THREE.Mesh(geo.guardrailGeo, shared.steelMat));
-  group.add(new THREE.Mesh(geo.reflectorGeo, shared.reflectorMat));
+  group.add(new THREE.Mesh(geo.reflectorGeo, shared.accentMat));
+  group.add(new THREE.Mesh(geo.neonCurbGeo, shared.accentMat));
 
   const hasGantry = chunkIdx % 3 === 1;
   const signMat = shared.signMats[chunkIdx % shared.signMats.length]!;
 
-  // -------------------------------------------------------------------------
-  // 1. Sunset Golden Highway Props (merged shoulders, buildings, palms)
-  // -------------------------------------------------------------------------
-  const sunsetProps = new THREE.Group();
-  sunsetProps.add(new THREE.Mesh(geo.mergedShoulderGeo, shared.sunsetShoulderMat));
-
-  const sunsetBuildingParts: THREE.BufferGeometry[] = [];
+  // 1. Neon Night City (Skyscrapers + Overhead Cyber Neon Arches)
+  const nightCityProps = new THREE.Group();
+  nightCityProps.add(new THREE.Mesh(geo.mergedShoulderGeo, shared.nightShoulderMat));
+  const nightBParts: THREE.BufferGeometry[] = [];
   for (const side of [-1, 1] as const) {
-    const bH = 14 + ((chunkIdx * 7 + (side > 0 ? 5 : 0)) % 14);
-    sunsetBuildingParts.push(boxAt(9, bH, 12, side * 24, bH * 0.5, -8));
-
-    const b2H = 18 + ((chunkIdx * 11 + (side > 0 ? 3 : 7)) % 16);
-    sunsetBuildingParts.push(boxAt(11, b2H, 14, side * 30, b2H * 0.5, 11));
+    const h1 = 22 + ((chunkIdx * 9 + (side > 0 ? 6 : 2)) % 18);
+    nightBParts.push(boxAt(9, h1, 11, side * 17.5, h1 * 0.5, -10));
+    const h2 = 28 + ((chunkIdx * 13 + (side > 0 ? 2 : 9)) % 20);
+    nightBParts.push(boxAt(10.5, h2, 12, side * 23, h2 * 0.5, 10));
   }
-  sunsetProps.add(new THREE.Mesh(mergeSafe(sunsetBuildingParts), shared.sunsetBuildingMat));
-  sunsetProps.add(new THREE.Mesh(geo.palmTrunksGeo, shared.palmTrunkMat));
-  sunsetProps.add(new THREE.Mesh(geo.palmCrownsGeo, shared.palmCrownMat));
-
-  sunsetProps.add(new THREE.Mesh(geo.lampPoleGeo, shared.steelMat));
-  sunsetProps.add(new THREE.Mesh(geo.lampBulbGeo, accentMat));
-  sunsetProps.add(new THREE.Mesh(geo.lampGlowGeo, shared.lampGlowMat));
-
+  nightCityProps.add(new THREE.Mesh(mergeSafe(nightBParts), shared.nightBuildingMat));
+  nightCityProps.add(new THREE.Mesh(geo.neonArchGeo, chunkIdx % 2 === 0 ? shared.accentMat : shared.accentSecondaryMat));
   if (hasGantry) {
-    sunsetProps.add(new THREE.Mesh(geo.gantryFrameGeo, shared.steelMat));
+    nightCityProps.add(new THREE.Mesh(geo.gantryFrameGeo, shared.steelMat));
     const board = new THREE.Mesh(geo.signBoardGeo, signMat);
     board.position.set(0, 7.6, 0.22);
-    sunsetProps.add(board);
+    nightCityProps.add(board);
   }
-  group.add(sunsetProps);
+  group.add(nightCityProps);
 
-  // -------------------------------------------------------------------------
-  // 2. Midnight Express City Props (merged shoulders, skyscrapers)
-  // -------------------------------------------------------------------------
-  const midnightProps = new THREE.Group();
-  midnightProps.visible = false;
-
-  midnightProps.add(new THREE.Mesh(geo.mergedShoulderGeo, shared.midnightShoulderMat));
-
-  const midnightBuildingParts: THREE.BufferGeometry[] = [];
+  // 2. Rainy Cyber Highway (Storm skyline + tall neon lamps)
+  const rainyProps = new THREE.Group();
+  rainyProps.visible = false;
+  rainyProps.add(new THREE.Mesh(geo.mergedShoulderGeo, shared.rainShoulderMat));
+  const rainBParts: THREE.BufferGeometry[] = [];
   for (const side of [-1, 1] as const) {
-    const t1H = 22 + ((chunkIdx * 9 + (side > 0 ? 6 : 2)) % 18);
-    midnightBuildingParts.push(boxAt(8.5, t1H, 10.5, side * 16.5, t1H * 0.5, -10));
-
-    const t2H = 28 + ((chunkIdx * 13 + (side > 0 ? 2 : 9)) % 20);
-    midnightBuildingParts.push(boxAt(9.5, t2H, 11.5, side * 20.5, t2H * 0.5, 10));
+    const h1 = 16 + ((chunkIdx * 7 + (side > 0 ? 5 : 1)) % 14);
+    rainBParts.push(boxAt(10, h1, 12, side * 19, h1 * 0.5, -9));
+    const h2 = 20 + ((chunkIdx * 11 + (side > 0 ? 3 : 6)) % 15);
+    rainBParts.push(boxAt(11, h2, 13, side * 25, h2 * 0.5, 11));
   }
-  midnightProps.add(
-    new THREE.Mesh(mergeSafe(midnightBuildingParts), shared.midnightBuildingMat)
-  );
+  rainyProps.add(new THREE.Mesh(mergeSafe(rainBParts), shared.rainBuildingMat));
+  rainyProps.add(new THREE.Mesh(geo.lampPoleGeo, shared.steelMat));
+  rainyProps.add(new THREE.Mesh(geo.lampBulbGeo, shared.accentSecondaryMat));
+  group.add(rainyProps);
 
-  midnightProps.add(new THREE.Mesh(geo.lampPoleGeo, shared.steelMat));
-  midnightProps.add(new THREE.Mesh(geo.lampBulbGeo, accentMat));
-  midnightProps.add(new THREE.Mesh(geo.lampGlowGeo, shared.lampGlowMat));
+  // 3. Hyperlight Neon Tunnel (Closed hexagonal shell + pulsing Laser Rings)
+  const tunnelProps = new THREE.Group();
+  tunnelProps.visible = false;
+  tunnelProps.add(new THREE.Mesh(geo.tunnelShellGeo, shared.tunnelShellMat));
+  tunnelProps.add(new THREE.Mesh(geo.tunnelRingGeo, chunkIdx % 2 === 0 ? shared.accentMat : shared.accentSecondaryMat));
+  tunnelProps.add(new THREE.Mesh(geo.tunnelLaserStripGeo, shared.accentSecondaryMat));
+  group.add(tunnelProps);
 
-  if (hasGantry) {
-    midnightProps.add(new THREE.Mesh(geo.gantryFrameGeo, shared.steelMat));
-    const board = new THREE.Mesh(geo.signBoardGeo, signMat);
-    board.position.set(0, 7.6, 0.22);
-    midnightProps.add(board);
-  }
-  group.add(midnightProps);
-
-  // -------------------------------------------------------------------------
-  // 3. Coastal Sea Bridge Props (merged structure, steel cables+poles, beacons)
-  // -------------------------------------------------------------------------
+  // 4. Sunset Cyber Bridge (Cable towers + glowing ocean deck)
   const bridgeProps = new THREE.Group();
   bridgeProps.visible = false;
-
-  const water = new THREE.Mesh(geo.bridgeWaterGeo, waterMat);
+  const water = new THREE.Mesh(geo.bridgeWaterGeo, shared.waterMat);
   water.position.set(0, -3.8, 0);
   bridgeProps.add(water);
-
   bridgeProps.add(new THREE.Mesh(geo.bridgeStructGeo, shared.bridgeStructureMat));
   bridgeProps.add(new THREE.Mesh(geo.bridgeSteelGeo, shared.steelMat));
-  bridgeProps.add(new THREE.Mesh(geo.bridgeAccentsGeo, accentMat));
+  bridgeProps.add(new THREE.Mesh(geo.bridgeAccentsGeo, shared.accentMat));
   group.add(bridgeProps);
 
-  // -------------------------------------------------------------------------
-  // 4. Golden Desert Canyon Props (sand shoulders, stepped mesas, saguaro cacti)
-  // -------------------------------------------------------------------------
-  const desertProps = new THREE.Group();
-  desertProps.visible = false;
-
-  desertProps.add(new THREE.Mesh(geo.mergedShoulderGeo, shared.desertShoulderMat));
-  const mesaParts: THREE.BufferGeometry[] = [];
-  for (const side of [-1, 1] as const) {
-    const mH = 10 + ((chunkIdx * 5 + (side > 0 ? 4 : 1)) % 10);
-    mesaParts.push(boxAt(14, mH, 16, side * 26, mH * 0.5, -8));
-    mesaParts.push(boxAt(9, mH * 0.45, 10, side * 26, mH + mH * 0.22, -8));
-
-    const m2H = 13 + ((chunkIdx * 9 + (side > 0 ? 2 : 6)) % 12);
-    mesaParts.push(boxAt(16, m2H, 18, side * 32, m2H * 0.5, 11));
-    mesaParts.push(boxAt(10, m2H * 0.4, 11, side * 32, m2H + m2H * 0.2, 11));
-  }
-  desertProps.add(new THREE.Mesh(mergeSafe(mesaParts), shared.desertMesaMat));
-  desertProps.add(new THREE.Mesh(geo.desertCactiGeo, shared.desertCactusMat));
-  desertProps.add(new THREE.Mesh(geo.lampPoleGeo, shared.steelMat));
-  desertProps.add(new THREE.Mesh(geo.lampBulbGeo, accentMat));
-  group.add(desertProps);
-
-  // -------------------------------------------------------------------------
-  // 5. Emerald Lake & Forest Props (grassy banks, pine trees, shimmering lake)
-  // -------------------------------------------------------------------------
-  const forestProps = new THREE.Group();
-  forestProps.visible = false;
-
-  forestProps.add(new THREE.Mesh(geo.forestBanksGeo, shared.forestBankMat));
-  forestProps.add(new THREE.Mesh(geo.forestLakeGeo, waterMat));
-  forestProps.add(new THREE.Mesh(geo.forestPineTrunksGeo, shared.forestPineTrunkMat));
-  forestProps.add(new THREE.Mesh(geo.forestPineCrownsGeo, shared.forestPineCrownMat));
-  forestProps.add(new THREE.Mesh(geo.lampPoleGeo, shared.steelMat));
-  forestProps.add(new THREE.Mesh(geo.lampBulbGeo, accentMat));
-  forestProps.add(new THREE.Mesh(geo.lampGlowGeo, shared.lampGlowMat));
-  group.add(forestProps);
+  // 5. Final Cyber Boss Arena (Hazard arches + towering monolith pylons)
+  const bossProps = new THREE.Group();
+  bossProps.visible = false;
+  bossProps.add(new THREE.Mesh(geo.mergedShoulderGeo, shared.bossGroundMat));
+  bossProps.add(new THREE.Mesh(geo.bossPylonGeo, shared.bossPylonMat));
+  bossProps.add(new THREE.Mesh(geo.bossArchGeo, chunkIdx % 2 === 0 ? shared.accentMat : shared.accentSecondaryMat));
+  group.add(bossProps);
 
   return {
     group,
-    sunsetProps,
-    midnightProps,
+    nightCityProps,
+    rainyProps,
+    tunnelProps,
     bridgeProps,
-    desertProps,
-    forestProps,
-    roadMat,
-    accentMat,
-    waterMat,
+    bossProps,
+    roadMat: shared.roadMat,
+    accentMat: shared.accentMat,
+    accentSecondaryMat: shared.accentSecondaryMat,
+    waterMat: shared.waterMat,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Final Cyber Boss Interceptor & Laser Lane Warning Beam
+// ---------------------------------------------------------------------------
+
+export interface BossInterceptorRig {
+  group: THREE.Group;
+  visorMat: THREE.MeshBasicMaterial;
+  coreLeft: THREE.Mesh;
+  coreRight: THREE.Mesh;
+  warningBeam: THREE.Mesh;
+  warningMat: THREE.MeshBasicMaterial;
+  laserBeam: THREE.Mesh;
+  laserMat: THREE.MeshBasicMaterial;
+}
+
+export function createBossInterceptorMesh(): BossInterceptorRig {
+  const group = new THREE.Group();
+
+  const hullMat = new THREE.MeshLambertMaterial({ color: 0x160a14 });
+  const trimMat = new THREE.MeshBasicMaterial({ color: 0xff2e55 });
+  const visorMat = new THREE.MeshBasicMaterial({ color: 0xff1e42 });
+  const coreMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
+
+  const hullParts: THREE.BufferGeometry[] = [
+    boxAt(3.6, 0.9, 5.4, 0, 1.05, 0),
+    boxAt(2.4, 0.65, 2.8, 0, 1.72, 0.2),
+    boxAt(0.75, 0.5, 4.8, -2.05, 0.95, 0.1),
+    boxAt(0.75, 0.5, 4.8, 2.05, 0.95, 0.1),
+    boxAt(4.8, 0.18, 0.9, 0, 1.85, 2.2),
+  ];
+  group.add(new THREE.Mesh(mergeSafe(hullParts), hullMat));
+
+  const trimParts: THREE.BufferGeometry[] = [
+    boxAt(4.85, 0.08, 0.18, 0, 1.94, 2.65),
+    boxAt(0.12, 0.12, 4.9, -2.44, 1.0, 0.1),
+    boxAt(0.12, 0.12, 4.9, 2.44, 1.0, 0.1),
+  ];
+  group.add(new THREE.Mesh(mergeSafe(trimParts), trimMat));
+
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.24, 0.2), visorMat);
+  visor.position.set(0, 1.24, 2.72);
+  group.add(visor);
+
+  const coreGeo = new THREE.BoxGeometry(0.65, 0.42, 0.3);
+  const coreLeft = new THREE.Mesh(coreGeo, coreMat);
+  coreLeft.position.set(-1.15, 0.95, 2.72);
+  const coreRight = new THREE.Mesh(coreGeo, coreMat);
+  coreRight.position.set(1.15, 0.95, 2.72);
+  group.add(coreLeft, coreRight);
+
+  // Road warning lane beam (shown before laser fires)
+  const warningGeo = new THREE.PlaneGeometry(3.4, 72);
+  warningGeo.rotateX(-Math.PI / 2);
+  const warningMat = new THREE.MeshBasicMaterial({
+    color: 0xff2e55,
+    transparent: true,
+    opacity: 0.35,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const warningBeam = new THREE.Mesh(warningGeo, warningMat);
+  warningBeam.position.set(0, 0.06, 36);
+  warningBeam.visible = false;
+
+  // Firing cyber laser beam
+  const laserGeo = new THREE.BoxGeometry(1.4, 0.7, 72);
+  const laserMat = new THREE.MeshBasicMaterial({
+    color: 0x00f0ff,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const laserBeam = new THREE.Mesh(laserGeo, laserMat);
+  laserBeam.position.set(0, 0.9, 36);
+  laserBeam.visible = false;
+
+  return {
+    group,
+    visorMat,
+    coreLeft,
+    coreRight,
+    warningBeam,
+    warningMat,
+    laserBeam,
+    laserMat,
   };
 }
 

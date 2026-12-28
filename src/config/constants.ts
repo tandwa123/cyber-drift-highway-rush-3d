@@ -45,4 +45,7 @@ export const POOL_SIZES = {
   ramps: 4,
   skidMarks: 90,
   tireSmoke: 48,
+  rainDrops: 140,
+  speedLines: 36,
+  sparks: 40,
 } as const;

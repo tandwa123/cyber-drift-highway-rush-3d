@@ -6,12 +6,11 @@ import {
   type CarUpgrades,
 } from '../config/cars';
 import { DESPAWN_Z, PHYSICS, PLAYER_Z, POOL_SIZES } from '../config/constants';
-import { ObjectPool } from '../engine/ObjectPool';
 import {
   applyPlayerCarAppearance,
   createPlayerCarRig,
-  createSkidMarkMesh,
-  createTireSmokeMesh,
+  getSkidMarkInstancedAssets,
+  getTireSmokeInstancedAssets,
   type PlayerCarRig,
 } from '../engine/ProceduralMeshes';
 import type { InputState } from './GameState';
@@ -27,16 +26,15 @@ const SKID_SPAWN_DIST = 1.05;
 const SMOKE_MAX_AGE = 0.55;
 
 interface SkidMarkSlot {
-  mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
+  active: boolean;
   x: number;
   z: number;
+  yaw: number;
   age: number;
 }
 
 interface TireSmokeSlot {
-  mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
+  active: boolean;
   x: number;
   y: number;
   z: number;
@@ -92,8 +90,13 @@ export class PlayerCar {
 
   private _skidDistAccum = 0;
   private _smokeTimer = 0;
-  private readonly _skidPool: ObjectPool<SkidMarkSlot>;
-  private readonly _smokePool: ObjectPool<TireSmokeSlot>;
+  private _skidCursor = 0;
+  private _smokeCursor = 0;
+  private readonly _skidMesh: THREE.InstancedMesh;
+  private readonly _smokeMesh: THREE.InstancedMesh;
+  private readonly _skidSlots: SkidMarkSlot[] = [];
+  private readonly _smokeSlots: TireSmokeSlot[] = [];
+  private readonly _dummy = new THREE.Object3D();
 
   private readonly _halfExtents = { halfW: 0.95, halfL: 2.12 };
   private readonly _stepResult: PlayerCarStep = {
@@ -115,33 +118,25 @@ export class PlayerCar {
     this.rig.group.position.set(0, 0, PLAYER_Z);
     scene.add(this.rig.group);
 
-    this._skidPool = new ObjectPool<SkidMarkSlot>(
-      () => {
-        const mesh = createSkidMarkMesh();
-        const mat = mesh.material as THREE.MeshBasicMaterial;
-        scene.add(mesh);
-        return { mesh, mat, x: 0, z: 0, age: 0 };
-      },
-      (item) => {
-        item.mesh.visible = false;
-        item.age = 0;
-      },
-      POOL_SIZES.skidMarks
-    );
+    // 2 InstancedMeshes instead of 138 separate meshes & materials!
+    const skidAssets = getSkidMarkInstancedAssets();
+    this._skidMesh = new THREE.InstancedMesh(skidAssets.geo, skidAssets.mat, POOL_SIZES.skidMarks);
+    this._skidMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this._skidMesh.frustumCulled = false;
+    scene.add(this._skidMesh);
 
-    this._smokePool = new ObjectPool<TireSmokeSlot>(
-      () => {
-        const mesh = createTireSmokeMesh();
-        const mat = mesh.material as THREE.MeshBasicMaterial;
-        scene.add(mesh);
-        return { mesh, mat, x: 0, y: 0.24, z: 0, vx: 0, vy: 0, age: 0 };
-      },
-      (item) => {
-        item.mesh.visible = false;
-        item.age = 0;
-      },
-      POOL_SIZES.tireSmoke
-    );
+    const smokeAssets = getTireSmokeInstancedAssets();
+    this._smokeMesh = new THREE.InstancedMesh(smokeAssets.geo, smokeAssets.mat, POOL_SIZES.tireSmoke);
+    this._smokeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this._smokeMesh.frustumCulled = false;
+    scene.add(this._smokeMesh);
+
+    for (let i = 0; i < POOL_SIZES.skidMarks; i++) {
+      this._skidSlots.push({ active: false, x: 0, z: 0, yaw: 0, age: 0 });
+    }
+    for (let i = 0; i < POOL_SIZES.tireSmoke; i++) {
+      this._smokeSlots.push({ active: false, x: 0, y: 0.24, z: 0, vx: 0, vy: 0, age: 0 });
+    }
 
     this.setCarConfig('viper', { speed: 1, handling: 1, nitro: 1 }, starter.defaultPaint, starter.defaultUnderglow);
     this.reset();
@@ -227,8 +222,21 @@ export class PlayerCar {
     this._skidDistAccum = 0;
     this._smokeTimer = 0;
 
-    this._skidPool.releaseAll();
-    this._smokePool.releaseAll();
+    this._dummy.position.set(0, -50, 0);
+    this._dummy.scale.set(0, 0, 0);
+    this._dummy.updateMatrix();
+    for (let i = 0; i < this._skidSlots.length; i++) {
+      this._skidSlots[i]!.active = false;
+      this._skidMesh.setMatrixAt(i, this._dummy.matrix);
+    }
+    this._skidMesh.instanceMatrix.needsUpdate = true;
+    for (let i = 0; i < this._smokeSlots.length; i++) {
+      this._smokeSlots[i]!.active = false;
+      this._smokeMesh.setMatrixAt(i, this._dummy.matrix);
+    }
+    this._smokeMesh.instanceMatrix.needsUpdate = true;
+    this._skidCursor = 0;
+    this._smokeCursor = 0;
 
     this.rig.group.position.set(0, 0, PLAYER_Z);
     this.rig.group.rotation.set(0, 0, 0);
@@ -441,95 +449,125 @@ export class PlayerCar {
 
   private updateSkidMarks(dt: number, emitting: boolean): void {
     const dz = this.speed * dt;
-    const active = this._skidPool.getActive();
-    for (let i = active.length - 1; i >= 0; i--) {
-      const s = active[i]!;
+    let dirty = false;
+
+    for (let i = 0; i < this._skidSlots.length; i++) {
+      const s = this._skidSlots[i]!;
+      if (!s.active) continue;
+      dirty = true;
       s.age += dt;
       s.z += dz;
       if (s.age >= SKID_MAX_AGE || s.z > DESPAWN_Z) {
-        this._skidPool.release(s);
+        s.active = false;
+        this._dummy.position.set(0, -50, 0);
+        this._dummy.scale.set(0, 0, 0);
+        this._dummy.updateMatrix();
+        this._skidMesh.setMatrixAt(i, this._dummy.matrix);
         continue;
       }
-      s.mesh.position.z = s.z;
       const life = 1 - s.age / SKID_MAX_AGE;
-      s.mat.opacity = 0.65 * life;
+      this._dummy.position.set(s.x, 0.026, s.z);
+      this._dummy.rotation.set(0, s.yaw, 0);
+      this._dummy.scale.set(life * 0.9 + 0.1, 1, 1);
+      this._dummy.updateMatrix();
+      this._skidMesh.setMatrixAt(i, this._dummy.matrix);
     }
 
-    if (!emitting) {
+    if (emitting) {
+      this._skidDistAccum += dz;
+      if (this._skidDistAccum >= SKID_SPAWN_DIST) {
+        this._skidDistAccum = 0;
+        const cosY = Math.cos(this._bodyYaw);
+        const sinY = Math.sin(this._bodyYaw);
+        const baseZ = PLAYER_Z + REAR_WHEEL_Z * cosY;
+        const offsetX = REAR_WHEEL_Z * sinY;
+
+        for (const side of [-1, 1] as const) {
+          const idx = this._skidCursor;
+          this._skidCursor = (this._skidCursor + 1) % this._skidSlots.length;
+          const s = this._skidSlots[idx]!;
+          s.active = true;
+          s.x = this.x + side * REAR_WHEEL_X * cosY + offsetX;
+          s.z = baseZ - side * REAR_WHEEL_X * sinY;
+          s.yaw = this._bodyYaw;
+          s.age = 0;
+          this._dummy.position.set(s.x, 0.026, s.z);
+          this._dummy.rotation.set(0, s.yaw, 0);
+          this._dummy.scale.set(1, 1, 1);
+          this._dummy.updateMatrix();
+          this._skidMesh.setMatrixAt(idx, this._dummy.matrix);
+          dirty = true;
+        }
+      }
+    } else {
       this._skidDistAccum = SKID_SPAWN_DIST;
-      return;
     }
 
-    this._skidDistAccum += dz;
-    if (this._skidDistAccum < SKID_SPAWN_DIST) {
-      return;
-    }
-    this._skidDistAccum = 0;
-
-    const cosY = Math.cos(this._bodyYaw);
-    const sinY = Math.sin(this._bodyYaw);
-    const baseZ = PLAYER_Z + REAR_WHEEL_Z * cosY;
-    const offsetX = REAR_WHEEL_Z * sinY;
-
-    for (const side of [-1, 1] as const) {
-      if (this._skidPool.activeCount >= POOL_SIZES.skidMarks) break;
-      const s = this._skidPool.acquire();
-      s.x = this.x + side * REAR_WHEEL_X * cosY + offsetX;
-      s.z = baseZ - side * REAR_WHEEL_X * sinY;
-      s.age = 0;
-      s.mat.opacity = 0.65;
-      s.mesh.position.set(s.x, 0.024, s.z);
-      s.mesh.rotation.y = this._bodyYaw;
-      s.mesh.visible = true;
+    if (dirty) {
+      this._skidMesh.instanceMatrix.needsUpdate = true;
     }
   }
 
   private updateTireSmoke(dt: number, emitting: boolean): void {
     const dz = this.speed * dt * 0.72;
-    const active = this._smokePool.getActive();
-    for (let i = active.length - 1; i >= 0; i--) {
-      const p = active[i]!;
+    let dirty = false;
+
+    for (let i = 0; i < this._smokeSlots.length; i++) {
+      const p = this._smokeSlots[i]!;
+      if (!p.active) continue;
+      dirty = true;
       p.age += dt;
       if (p.age >= SMOKE_MAX_AGE || p.z > DESPAWN_Z) {
-        this._smokePool.release(p);
+        p.active = false;
+        this._dummy.position.set(0, -50, 0);
+        this._dummy.scale.set(0, 0, 0);
+        this._dummy.updateMatrix();
+        this._smokeMesh.setMatrixAt(i, this._dummy.matrix);
         continue;
       }
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += dz;
       const t = p.age / SMOKE_MAX_AGE;
-      const scale = 0.55 + t * 1.45;
-      p.mesh.position.set(p.x, p.y, p.z);
-      p.mesh.scale.set(scale, scale, 1);
-      p.mat.opacity = 0.42 * (1 - t);
+      const scale = (0.55 + t * 1.15) * (1 - t * 0.65);
+      this._dummy.position.set(p.x, p.y, p.z);
+      this._dummy.rotation.set(0, 0, 0);
+      this._dummy.scale.set(scale, scale, 1);
+      this._dummy.updateMatrix();
+      this._smokeMesh.setMatrixAt(i, this._dummy.matrix);
     }
 
-    if (!emitting) {
+    if (emitting) {
+      this._smokeTimer -= dt;
+      if (this._smokeTimer <= 0) {
+        this._smokeTimer = this.isDrifting ? 0.042 : 0.085;
+        const cosY = Math.cos(this._bodyYaw);
+        const sinY = Math.sin(this._bodyYaw);
+        for (const side of [-1, 1] as const) {
+          const idx = this._smokeCursor;
+          this._smokeCursor = (this._smokeCursor + 1) % this._smokeSlots.length;
+          const p = this._smokeSlots[idx]!;
+          p.active = true;
+          p.x = this.x + side * REAR_WHEEL_X * cosY + REAR_WHEEL_Z * sinY;
+          p.y = 0.24;
+          p.z = PLAYER_Z + REAR_WHEEL_Z * cosY - side * REAR_WHEEL_X * sinY;
+          p.vx = side * 0.9 - this._lateralVel * 0.14;
+          p.vy = 1.15 + Math.random() * 0.55;
+          p.age = 0;
+          this._dummy.position.set(p.x, p.y, p.z);
+          this._dummy.rotation.set(0, 0, 0);
+          this._dummy.scale.set(0.55, 0.55, 1);
+          this._dummy.updateMatrix();
+          this._smokeMesh.setMatrixAt(idx, this._dummy.matrix);
+          dirty = true;
+        }
+      }
+    } else {
       this._smokeTimer = 0;
-      return;
     }
 
-    this._smokeTimer -= dt;
-    if (this._smokeTimer > 0) {
-      return;
-    }
-    this._smokeTimer = this.isDrifting ? 0.042 : 0.085;
-
-    const cosY = Math.cos(this._bodyYaw);
-    const sinY = Math.sin(this._bodyYaw);
-    for (const side of [-1, 1] as const) {
-      if (this._smokePool.activeCount >= POOL_SIZES.tireSmoke) break;
-      const p = this._smokePool.acquire();
-      p.x = this.x + side * REAR_WHEEL_X * cosY + REAR_WHEEL_Z * sinY;
-      p.y = 0.24;
-      p.z = PLAYER_Z + REAR_WHEEL_Z * cosY - side * REAR_WHEEL_X * sinY;
-      p.vx = side * 0.9 - this._lateralVel * 0.14;
-      p.vy = 1.15 + Math.random() * 0.55;
-      p.age = 0;
-      p.mat.opacity = 0.42;
-      p.mesh.position.set(p.x, p.y, p.z);
-      p.mesh.scale.set(0.55, 0.55, 1);
-      p.mesh.visible = true;
+    if (dirty) {
+      this._smokeMesh.instanceMatrix.needsUpdate = true;
     }
   }
 }

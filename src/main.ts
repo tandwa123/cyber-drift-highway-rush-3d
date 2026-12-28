@@ -19,6 +19,7 @@ import {
 } from './config/constants';
 import type { MissionDef } from './config/missions';
 import { GameEngine } from './engine/GameEngine';
+import { BossManager } from './game/BossManager';
 import type { GamePhase, RunSnapshot } from './game/GameState';
 import { HighwayManager } from './game/HighwayManager';
 import { MissionManager } from './game/MissionManager';
@@ -26,6 +27,7 @@ import { PickupManager } from './game/PickupManager';
 import { PlayerCar } from './game/PlayerCar';
 import { ScoreSystem } from './game/ScoreSystem';
 import { TrafficManager } from './game/TrafficManager';
+import { VfxManager } from './game/VfxManager';
 import { InputManager } from './input/InputManager';
 import { MockAdProvider } from './services/AdService';
 import { HapticsService } from './services/HapticsService';
@@ -57,13 +59,16 @@ async function bootstrap(): Promise<void> {
   const storage = new StorageService();
   const saveData: SaveData = await storage.load();
 
-  const engine = new GameEngine(canvas);
+  const engine = new GameEngine(canvas, saveData.quality);
   engine.setQuality(saveData.quality);
 
   const playerCar = new PlayerCar(engine.scene);
-  const highwayManager = new HighwayManager(engine.scene, engine.fog);
+  const highwayManager = new HighwayManager(engine.scene, engine.fog, engine);
   const trafficManager = new TrafficManager(engine.scene);
   const pickupManager = new PickupManager(engine.scene);
+  const vfxManager = new VfxManager(engine.scene);
+  const bossManager = new BossManager(engine.scene);
+  vfxManager.setQuality(saveData.quality);
   const scoreSystem = new ScoreSystem(saveData.highScore, saveData.totalCoins);
   const missionManager = new MissionManager(saveData.missions);
 
@@ -92,8 +97,8 @@ async function bootstrap(): Promise<void> {
   let fpsFrames = 0;
   let fpsElapsed = 0;
   let currentFps = 60;
-  let currentZoneId = 'sunset';
-  let currentZoneName = 'SUNSET GOLDEN HIGHWAY';
+  let currentZoneId = 'night_city';
+  let currentZoneName = 'NEON NIGHT CITY';
   let showTutorialOnNextPlay = !saveData.tutorialSeen;
   const completedMissionsThisRun: MissionDef[] = [];
 
@@ -230,13 +235,15 @@ async function bootstrap(): Promise<void> {
     highwayManager.reset();
     trafficManager.reset();
     pickupManager.reset();
+    vfxManager.reset();
+    bossManager.reset();
     scoreSystem.resetRun();
     completedMissionsThisRun.length = 0;
     reviveUsed = false;
     coinsDoubled = false;
     closeCallShake = 0;
-    currentZoneId = 'sunset';
-    currentZoneName = 'SUNSET GOLDEN HIGHWAY';
+    currentZoneId = 'night_city';
+    currentZoneName = 'NEON NIGHT CITY';
     engine.cameraRig.setMode(cameraMode);
     engine.cameraRig.reset();
     snapshot.speedKmh = 0;
@@ -253,6 +260,8 @@ async function bootstrap(): Promise<void> {
           persistSave();
         }
       });
+    } else {
+      uiManager.showZoneBanner(1, 'NEON NIGHT CITY', 'CYAN METROPOLIS • ARCH SECTOR');
     }
     uiManager.updateHud(snapshot);
   };
@@ -314,6 +323,8 @@ async function bootstrap(): Promise<void> {
     highwayManager.reset();
     trafficManager.reset();
     pickupManager.reset();
+    vfxManager.reset();
+    bossManager.reset();
     closeCallShake = 0;
     engine.cameraRig.setMode('chase');
     engine.cameraRig.reset();
@@ -365,6 +376,7 @@ async function bootstrap(): Promise<void> {
     unlockAudio();
     sfx.playClick();
     engine.setQuality(preset);
+    vfxManager.setQuality(preset);
     persistSave();
   };
 
@@ -650,11 +662,13 @@ async function bootstrap(): Promise<void> {
         if (trafficResult.nearMissCount > 0) {
           playerCar.nitro = Math.min(100, playerCar.nitro + trafficResult.nearMissCount * 10);
           closeCallShake = Math.min(0.45, 0.22 + trafficResult.closeCallCombo * 0.05);
+          vfxManager.emitSparks(playerCar.x, 0.55, 0.6, 8, 5.2, 0x00f0ff);
           sfx.playWhoosh(trafficResult.closeCallCombo);
           haptics.light();
           uiManager.showCloseCallToast(trafficResult.closeCallCombo, trafficResult.nearMissCount);
         }
         if (carStep.nitroJustStarted) {
+          vfxManager.emitSparks(playerCar.x, 0.4, 2.0, 10, 4.5, 0x00f0ff);
           sfx.playNitroBurst();
           haptics.medium();
         }
@@ -700,6 +714,56 @@ async function bootstrap(): Promise<void> {
         const zone = highwayManager.update(dt, playerCar.speed, updatedState.distanceMeters);
         currentZoneId = zone.zoneId;
         currentZoneName = zone.zoneName;
+        if (zone.zoneChanged) {
+          uiManager.showZoneBanner(zone.zoneIndex, zone.zoneName, zone.zoneSubtitle);
+          sfx.playPowerup();
+          haptics.light();
+        }
+
+        // InstancedMesh Rain, Speed Lines & Neon Sparks
+        vfxManager.update(
+          dt,
+          playerCar.x,
+          playerCar.speed,
+          carStep.speedRatio,
+          carStep.isNitroActive,
+          carStep.isDrifting,
+          zone.rainIntensity
+        );
+
+        // Final Cyber Boss Interceptor Chase (Zone 5: 3200–4000m)
+        const bossResult = bossManager.update(
+          dt,
+          zone.bossActive,
+          playerCar.x,
+          playerCar.y > 1.05 || playerCar.invulnTimer > 0
+        );
+        uiManager.setBossAlert(bossResult.active, bossResult.warningLane, bossResult.firing);
+        if (bossResult.dodged) {
+          scoreSystem.addAirTimeBonus(bossResult.bonusPoints);
+          playerCar.nitro = Math.min(100, playerCar.nitro + 18);
+          vfxManager.emitSparks(playerCar.x, 0.7, 0.4, 10, 5.0, 0xffd166);
+          uiManager.showBossDodgeToast(bossResult.bonusPoints);
+          sfx.playPowerup();
+          haptics.medium();
+        }
+        if (bossResult.hitPlayer) {
+          if (playerCar.consumeShield()) {
+            closeCallShake = 0.65;
+            vfxManager.emitSparks(playerCar.x, 0.8, 0.5, 14, 6.0, 0x00f0ff);
+            sfx.playShieldBreak();
+            haptics.medium();
+          } else {
+            playerCar.crashShake = 1.0;
+            closeCallShake = 0;
+            sfx.playCrash();
+            haptics.heavy();
+            uiManager.setBossAlert(false);
+            persistSave();
+            refreshMenuMeta();
+            setPhase('CRASHED');
+          }
+        }
 
         const combinedShake =
           playerCar.crashShake > closeCallShake ? playerCar.crashShake : closeCallShake;

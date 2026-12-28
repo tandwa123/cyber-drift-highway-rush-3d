@@ -11,6 +11,7 @@ import { ObjectPool } from '../engine/ObjectPool';
 import {
   TRAFFIC_SPECS,
   createTrafficMesh,
+  getSharedTrafficPaintMaterial,
   type TrafficKind,
   type TrafficMeshRig,
 } from '../engine/ProceduralMeshes';
@@ -468,10 +469,10 @@ export class TrafficManager {
 
       if (kind === 'truck' || kind === 'bus') {
         const hex = HEAVY_PAINTS[Math.floor(Math.random() * HEAVY_PAINTS.length)]!;
-        v.activeRig.paintMat.color.setHex(hex);
+        v.activeRig.bodyMesh.material = getSharedTrafficPaintMaterial(hex);
       } else {
         const hex = CAR_PAINTS[Math.floor(Math.random() * CAR_PAINTS.length)]!;
-        v.activeRig.paintMat.color.setHex(hex);
+        v.activeRig.bodyMesh.material = getSharedTrafficPaintMaterial(hex);
       }
 
       v.laneIndex = laneIndex;

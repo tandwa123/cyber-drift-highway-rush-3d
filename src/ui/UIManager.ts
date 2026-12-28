@@ -240,6 +240,18 @@ export class UIManager {
     this.hud.showMissionToast(title, rewardCoins);
   }
 
+  public showZoneBanner(zoneIndex: number, name: string, subtitle: string): void {
+    this.hud.showZoneBanner(zoneIndex, name, subtitle);
+  }
+
+  public setBossAlert(active: boolean, laneNumber = -1, firing = false): void {
+    this.hud.setBossAlert(active, laneNumber, firing);
+  }
+
+  public showBossDodgeToast(points = 200): void {
+    this.hud.showBossDodgeToast(points);
+  }
+
   public dispose(): void {
     this.mainMenu.dispose();
     this.garage.dispose();

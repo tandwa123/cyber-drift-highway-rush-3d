@@ -25,10 +25,16 @@ export class HudOverlay {
   private readonly closeCallToastEl: HTMLDivElement;
   private readonly airTimeToastEl: HTMLDivElement;
   private readonly missionToastEl: HTMLDivElement;
+  private readonly zoneBannerEl: HTMLDivElement;
+  private readonly zoneBannerTagEl: HTMLDivElement;
+  private readonly zoneBannerTitleEl: HTMLDivElement;
+  private readonly zoneBannerSubEl: HTMLDivElement;
+  private readonly bossAlertEl: HTMLDivElement;
 
   private closeCallTimerId: number | null = null;
   private airTimeTimerId: number | null = null;
   private missionTimerId: number | null = null;
+  private zoneBannerTimerId: number | null = null;
   private lastScore = -1;
   private lastDist = -1;
   private lastSpeed = -1;
@@ -91,7 +97,7 @@ export class HudOverlay {
 
     this.zoneEl = document.createElement('div');
     this.zoneEl.className = 'hud-zone-badge';
-    this.zoneEl.textContent = 'SUNSET GOLDEN HIGHWAY';
+    this.zoneEl.textContent = 'NEON NIGHT CITY';
 
     this.nitroWrapEl = document.createElement('div');
     this.nitroWrapEl.className = 'nitro-meter-wrap';
@@ -148,10 +154,29 @@ export class HudOverlay {
 
     topBar.append(leftCluster, centerCluster, rightCluster);
 
-    // Top-center Mission Complete Toast (below center HUD cluster, unobstructed)
+    // Top-center Mission Complete Toast
     this.missionToastEl = document.createElement('div');
     this.missionToastEl.className = 'mission-toast';
     this.missionToastEl.textContent = 'MISSION COMPLETE! +250 CR';
+
+    // Boss laser lane warning pill
+    this.bossAlertEl = document.createElement('div');
+    this.bossAlertEl.className = 'boss-alert-pill hidden';
+    this.bossAlertEl.textContent = '⚠ LASER LOCK — LANE 2';
+
+    // Cinematic Zone Entry Banner
+    this.zoneBannerEl = document.createElement('div');
+    this.zoneBannerEl.className = 'zone-entry-banner';
+    this.zoneBannerTagEl = document.createElement('div');
+    this.zoneBannerTagEl.className = 'zone-banner-tag';
+    this.zoneBannerTagEl.textContent = 'ZONE 01 // SECTOR';
+    this.zoneBannerTitleEl = document.createElement('div');
+    this.zoneBannerTitleEl.className = 'zone-banner-title';
+    this.zoneBannerTitleEl.textContent = 'NEON NIGHT CITY';
+    this.zoneBannerSubEl = document.createElement('div');
+    this.zoneBannerSubEl.className = 'zone-banner-sub';
+    this.zoneBannerSubEl.textContent = 'CYAN METROPOLIS';
+    this.zoneBannerEl.append(this.zoneBannerTagEl, this.zoneBannerTitleEl, this.zoneBannerSubEl);
 
     // Callouts (Drift combo + Air Time + Close call popup)
     const callouts = document.createElement('div');
@@ -171,7 +196,7 @@ export class HudOverlay {
 
     callouts.append(this.driftBadgeEl, this.airTimeToastEl, this.closeCallToastEl);
 
-    this.root.append(topBar, this.missionToastEl, callouts);
+    this.root.append(topBar, this.missionToastEl, this.bossAlertEl, this.zoneBannerEl, callouts);
     container.appendChild(this.root);
   }
 
@@ -182,6 +207,8 @@ export class HudOverlay {
       this.airTimeToastEl.classList.remove('show');
       this.closeCallToastEl.classList.remove('show', 'adrenaline');
       this.missionToastEl.classList.remove('show');
+      this.zoneBannerEl.classList.remove('show');
+      this.bossAlertEl.classList.add('hidden');
     }
   }
 
@@ -324,6 +351,52 @@ export class HudOverlay {
     }, 2600);
   }
 
+  public showZoneBanner(zoneIndex: number, name: string, subtitle: string): void {
+    const padded = zoneIndex < 10 ? `0${zoneIndex}` : `${zoneIndex}`;
+    this.zoneBannerTagEl.textContent = `ZONE ${padded} // SECTOR`;
+    this.zoneBannerTitleEl.textContent = name;
+    this.zoneBannerSubEl.textContent = subtitle;
+    this.zoneBannerEl.classList.remove('show');
+    void this.zoneBannerEl.offsetWidth;
+    this.zoneBannerEl.classList.add('show');
+
+    if (this.zoneBannerTimerId !== null) {
+      window.clearTimeout(this.zoneBannerTimerId);
+    }
+    this.zoneBannerTimerId = window.setTimeout(() => {
+      this.zoneBannerEl.classList.remove('show');
+      this.zoneBannerTimerId = null;
+    }, 2500);
+  }
+
+  public setBossAlert(active: boolean, laneNumber = -1, firing = false): void {
+    if (!active || laneNumber < 0) {
+      this.bossAlertEl.classList.add('hidden');
+      this.bossAlertEl.classList.remove('firing');
+      return;
+    }
+    this.bossAlertEl.classList.remove('hidden');
+    this.bossAlertEl.classList.toggle('firing', firing);
+    this.bossAlertEl.textContent = firing
+      ? `⚡ LASER FIRING — LANE ${laneNumber + 1}!`
+      : `⚠ LASER LOCK — LANE ${laneNumber + 1}`;
+  }
+
+  public showBossDodgeToast(points = 200): void {
+    this.airTimeToastEl.textContent = `BOSS DODGE! +${Math.floor(points)}`;
+    this.airTimeToastEl.classList.remove('show');
+    void this.airTimeToastEl.offsetWidth;
+    this.airTimeToastEl.classList.add('show');
+
+    if (this.airTimeTimerId !== null) {
+      window.clearTimeout(this.airTimeTimerId);
+    }
+    this.airTimeTimerId = window.setTimeout(() => {
+      this.airTimeToastEl.classList.remove('show');
+      this.airTimeTimerId = null;
+    }, 1350);
+  }
+
   public dispose(): void {
     if (this.closeCallTimerId !== null) {
       window.clearTimeout(this.closeCallTimerId);
@@ -336,6 +409,10 @@ export class HudOverlay {
     if (this.missionTimerId !== null) {
       window.clearTimeout(this.missionTimerId);
       this.missionTimerId = null;
+    }
+    if (this.zoneBannerTimerId !== null) {
+      window.clearTimeout(this.zoneBannerTimerId);
+      this.zoneBannerTimerId = null;
     }
     this.root.remove();
   }

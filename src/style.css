@@ -1121,6 +1121,92 @@ body {
 }
 
 /* =========================================================
+   ZONE ENTRY BANNER & BOSS LASER ALERT (ZERO BLUR)
+   ========================================================= */
+.zone-entry-banner {
+  position: absolute;
+  top: clamp(92px, 21vh, 132px);
+  left: 50%;
+  transform: translateX(-50%) translateY(-16px) scale(0.94);
+  z-index: 19;
+  min-width: min(320px, 84vw);
+  padding: 8px 22px;
+  border-radius: 12px;
+  background: linear-gradient(90deg, rgba(10, 6, 30, 0.92), rgba(22, 10, 44, 0.92));
+  border: 1.5px solid var(--cyan);
+  border-left: 5px solid var(--magenta);
+  border-right: 5px solid var(--cyan);
+  box-shadow: 0 0 24px rgba(0, 240, 255, 0.38);
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.24s ease, transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.zone-entry-banner.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0) scale(1);
+}
+
+.zone-banner-tag {
+  font-size: 0.62rem;
+  font-weight: 900;
+  letter-spacing: 0.22em;
+  color: var(--magenta);
+}
+
+.zone-banner-title {
+  margin-top: 2px;
+  font-size: clamp(0.92rem, 2.4vw, 1.25rem);
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #ffffff;
+}
+
+.zone-banner-sub {
+  margin-top: 2px;
+  font-size: clamp(0.62rem, 1.35vw, 0.72rem);
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--cyan);
+}
+
+.boss-alert-pill {
+  position: absolute;
+  top: calc(74px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 21;
+  padding: 5px 16px;
+  border-radius: 999px;
+  background: rgba(58, 6, 22, 0.92);
+  border: 1.5px solid #ff2e55;
+  color: #ffe4ea;
+  font-size: clamp(0.68rem, 1.6vw, 0.82rem);
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  box-shadow: 0 0 18px rgba(255, 46, 85, 0.65);
+  pointer-events: none;
+  animation: bossAlertPulse 0.45s infinite alternate;
+}
+
+.boss-alert-pill.firing {
+  background: rgba(14, 34, 62, 0.95);
+  border-color: var(--cyan);
+  color: #e0fcff;
+  box-shadow: 0 0 24px rgba(0, 240, 255, 0.85);
+}
+
+@keyframes bossAlertPulse {
+  from {
+    transform: translateX(-50%) scale(0.98);
+  }
+  to {
+    transform: translateX(-50%) scale(1.05);
+  }
+}
+
+/* =========================================================
    GAME OVER AD ACTIONS & MISSIONS
    ========================================================= */
 .gameover-missions {
